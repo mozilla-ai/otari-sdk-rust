@@ -328,6 +328,66 @@ async fn streaming_returns_all_chunks() {
     assert_eq!(last.finish_reason(), Some("stop"));
 }
 
+async fn collect_chat_stream(body: String) -> Vec<Result<otari::ChatCompletionChunk, OtariError>> {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+        .mount(&server)
+        .await;
+
+    let gw = Otari::from_config(platform_config(&server.uri())).unwrap();
+    let stream = gw.completion_stream(simple_params()).await.unwrap();
+    stream.collect().await
+}
+
+#[tokio::test]
+async fn streaming_clean_close_before_done_is_truncation_error() {
+    // The connection closes cleanly after the content chunks, before any
+    // finish_reason and before [DONE].
+    let body = [
+        r#"data: {"id":"c1","choices":[{"index":0,"delta":{"content":"Hel"},"finish_reason":null}]}"#,
+        r#"data: {"id":"c1","choices":[{"index":0,"delta":{"content":"lo"},"finish_reason":null}]}"#,
+        "",
+    ]
+    .join("\n\n");
+
+    let items = collect_chat_stream(body).await;
+
+    assert_eq!(items.len(), 3, "expected both chunks and a terminal error");
+    assert!(items[0].is_ok() && items[1].is_ok());
+    match &items[2] {
+        Err(OtariError::Streaming { message, .. }) => {
+            assert!(
+                message.contains("truncated"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("expected a truncation error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn streaming_finish_reason_without_done_ends_cleanly() {
+    // Some OpenAI-compatible servers omit [DONE]; a finish_reason already
+    // marks the completion as complete.
+    let body = [
+        r#"data: {"id":"c1","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}]}"#,
+        r#"data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+        "",
+    ]
+    .join("\n\n");
+
+    let items = collect_chat_stream(body).await;
+
+    assert_eq!(items.len(), 2);
+    assert!(
+        items.iter().all(Result::is_ok),
+        "unexpected error: {items:?}"
+    );
+}
+
 /// Serve one chunked SSE frame, then close without the terminating chunk.
 ///
 /// The truncated chunked body is what makes the client report a transport

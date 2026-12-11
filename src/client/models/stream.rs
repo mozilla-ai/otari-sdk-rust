@@ -2,6 +2,8 @@
 //!
 //! The gateway emits OpenAI-format Server-Sent Events. Each event is a
 //! `data: {json}` line, and the stream terminates with `data: [DONE]`.
+//! A chat stream that closes before `[DONE]` without any `finish_reason`
+//! yields a terminal truncation error.
 
 use eventsource_stream::{Event, EventStreamError};
 use futures::StreamExt;
@@ -85,10 +87,34 @@ impl TryInto<CompletionStream> for GatewayStream {
     fn try_into(self) -> Result<CompletionStream, Self::Error> {
         let GatewayStream { source, model } = self;
 
-        let stream = source
-            .map(move |event| {
-                let model = model.clone();
-                match event {
+        let state = ChatStreamState {
+            source,
+            model,
+            finished: false,
+            errored: false,
+        };
+
+        let stream = futures::stream::unfold(Some(state), |state| async move {
+            let mut state = state?;
+            loop {
+                let Some(event) = state.source.next().await else {
+                    // A clean end of stream without the [DONE] sentinel means the
+                    // completion was cut off, unless a choice already reported a
+                    // finish_reason (some OpenAI-compatible servers omit [DONE]) or
+                    // the cut already surfaced as an error.
+                    if state.finished || state.errored {
+                        return None;
+                    }
+                    let err = OtariError::Streaming {
+                        provider: "otari".into(),
+                        message: "stream ended before the [DONE] sentinel; the completion was \
+                                  truncated"
+                            .into(),
+                    };
+                    return Some((Err(err), None));
+                };
+
+                let item = match event {
                     Ok(msg) => {
                         // The [DONE] sentinel terminates the stream.
                         if msg.data.trim() == "[DONE]" {
@@ -96,30 +122,47 @@ impl TryInto<CompletionStream> for GatewayStream {
                         }
 
                         match serde_json::from_str::<GatewayChunkRaw>(&msg.data) {
-                            Ok(raw) => Some(Ok(raw.into_chunk(&model))),
-                            Err(e) => Some(Err(OtariError::Streaming {
+                            Ok(raw) => {
+                                let chunk = raw.into_chunk(&state.model);
+                                if chunk.choices.iter().any(|c| c.finish_reason.is_some()) {
+                                    state.finished = true;
+                                }
+                                if chunk.choices.is_empty() {
+                                    continue;
+                                }
+                                Ok(chunk)
+                            }
+                            Err(e) => Err(OtariError::Streaming {
                                 provider: "otari".into(),
                                 message: format!("Failed to parse chunk: {e}").into(),
-                            })),
+                            }),
                         }
                     }
-                    Err(e) => Some(Err(OtariError::Streaming {
+                    Err(e) => Err(OtariError::Streaming {
                         provider: "otari".into(),
                         message: e.to_string().into(),
-                    })),
+                    }),
+                };
+                if item.is_err() {
+                    state.errored = true;
                 }
-            })
-            .take_while(|item| std::future::ready(item.is_some()))
-            .filter_map(|item| std::future::ready(item))
-            .filter(|result| {
-                std::future::ready(match result {
-                    Ok(chunk) => !chunk.choices.is_empty(),
-                    Err(_) => true,
-                })
-            });
+                return Some((item, Some(state)));
+            }
+        });
 
         Ok(Box::pin(stream))
     }
+}
+
+/// Progress of a chat completion stream, used to tell a complete stream from
+/// a truncated one when the connection closes.
+struct ChatStreamState {
+    source: EventStream,
+    model: String,
+    /// A choice reported a `finish_reason`.
+    finished: bool,
+    /// An error was already yielded to the caller.
+    errored: bool,
 }
 
 /// Raw streaming chunk from the gateway (OpenAI format with extra fields).

@@ -296,6 +296,10 @@ impl Otari {
     }
 
     /// Create a streaming chat completion.
+    ///
+    /// If the connection closes cleanly before the `[DONE]` sentinel and no
+    /// choice has reported a `finish_reason`, the stream ends with an
+    /// [`OtariError::Streaming`] item, because the completion was truncated.
     pub async fn completion_stream(&self, params: CompletionParams) -> Result<CompletionStream> {
         let model = params.model_id.clone();
         let body = TryInto::<GatewayRequest>::try_into(params)?.stream();
