@@ -753,7 +753,7 @@ impl Otari {
         &self,
         provider: Option<&str>,
     ) -> Result<Vec<gen_models::ModelObject>> {
-        models_api::models_list_models(&self.gen_config(), provider)
+        models_api::models_list_models(&self.gen_config(), provider, None)
             .await
             .map(|resp| resp.data)
             .map_err(map_error)

@@ -28,8 +28,9 @@ url = "2"
 uuid = { version = "1", default-features = false, features = ["serde"] }
 
 # HTTP client (multipart is required by the generated core's file uploads and
-# by the hand-written audio transcription upload).
-reqwest = { version = "0.13", features = ["json", "multipart", "query", "stream"] }
+# by the hand-written audio transcription upload; form by the generated core's
+# form-encoded OAuth token request).
+reqwest = { version = "0.13", features = ["form", "json", "multipart", "query", "stream"] }
 eventsource-stream = "0.2"
 # Binary response bodies (text-to-speech audio) are returned as `bytes::Bytes`,
 # the same type `reqwest::Response::bytes` yields.
