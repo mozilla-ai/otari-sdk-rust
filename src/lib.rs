@@ -125,11 +125,12 @@
 // code refers to its own modules as `crate::models` / `crate::apis`, so those
 // are re-exported at the crate root below.
 //
-// Spec descriptions reach these docs verbatim, and placeholders such as
-// `<base64-encoded-signature>` read as HTML to rustdoc. The prose belongs to
-// the spec, not to this crate, so the lint is off for the generated module
-// rather than worked around by editing generated files.
-#[allow(rustdoc::invalid_html_tags)]
+// Spec descriptions reach these docs verbatim: placeholders such as
+// `<base64-encoded-signature>` read as HTML to rustdoc, and a URL written in
+// prose is a bare link. The prose belongs to the spec, not to this crate, so
+// those lints are off for the generated module rather than worked around by
+// editing generated files.
+#[allow(rustdoc::invalid_html_tags, rustdoc::bare_urls)]
 mod _client;
 pub(crate) use _client::{apis, models};
 

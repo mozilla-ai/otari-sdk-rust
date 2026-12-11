@@ -174,7 +174,7 @@ impl Users<'_> {
         skip: Option<i32>,
         limit: Option<i32>,
     ) -> Result<Vec<models::UserResponse>> {
-        users_api::users_list_users(self.config, skip, limit)
+        users_api::users_list_users(self.config, skip, limit, None, None, None, None)
             .await
             .map_err(map_error)
     }
@@ -276,7 +276,7 @@ impl Pricing<'_> {
         model_key: &str,
         as_of: Option<chrono::DateTime<chrono::FixedOffset>>,
     ) -> Result<models::PricingResponse> {
-        pricing_api::pricing_get_pricing(self.config, model_key, as_of)
+        pricing_api::pricing_get_pricing(self.config, model_key, as_of, None)
             .await
             .map_err(map_error)
     }
@@ -295,13 +295,13 @@ impl Pricing<'_> {
         model_key: &str,
         effective_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     ) -> Result<()> {
-        pricing_api::pricing_delete_pricing(self.config, model_key, effective_at)
+        pricing_api::pricing_delete_pricing(self.config, model_key, effective_at, None)
             .await
             .map_err(map_error)
     }
 
     pub async fn get_history(&self, model_key: &str) -> Result<Vec<models::PricingResponse>> {
-        pricing_api::pricing_get_pricing_history(self.config, model_key)
+        pricing_api::pricing_get_pricing_history(self.config, model_key, None)
             .await
             .map_err(map_error)
     }
@@ -330,9 +330,11 @@ impl Usage<'_> {
             // filtering is reachable through the generated core.
             user_id.map(|u| vec![u.to_string()]),
             // status, status_code, model, endpoint, provider, source, source_label,
-            // api_key_id, priced, tool, counts_toward_budget, request_group_id,
-            // workspace_id: filters the generated core gained that this alias
-            // does not surface yet.
+            // tag, api_key_id, priced, tool, counts_toward_budget, deployment_paid,
+            // request_group_id, workspace_id: filters the generated core gained
+            // that this alias does not surface yet.
+            None,
+            None,
             None,
             None,
             None,
