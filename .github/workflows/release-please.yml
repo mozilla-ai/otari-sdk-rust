@@ -6,28 +6,58 @@ name: Release
 # CHANGELOG.md. Merging that release PR tags the release and creates a GitHub
 # Release, and the publish job below ships it to crates.io in the same run (so
 # no PAT is needed to chain a separate workflow off the release event).
+#
+# release-please authenticates as a GitHub App when the optional
+# RELEASE_APP_ID (the App's client ID or numeric App ID) and
+# RELEASE_APP_PRIVATE_KEY repository secrets are set. GitHub does not start new
+# workflow runs for events caused by GITHUB_TOKEN, so a release PR opened with it
+# gets no `pull_request` CI. With the App token, release PRs trigger CI like any
+# other PR, and the tag and GitHub Release that release-please creates can
+# trigger other workflows. The App needs contents and pull-requests write access
+# on this repository only. Without the secrets the job falls back to
+# GITHUB_TOKEN, so nothing changes until they are added.
 
 on:
   push:
     branches: [main]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   release-please:
+    name: Release PR
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      # Secrets can't be read in a step-level `if`, so expose their presence here.
+      HAS_RELEASE_APP: ${{ secrets.RELEASE_APP_ID != '' }}
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
     steps:
-      - uses: googleapis/release-please-action@v5
-        id: release
+      # Scoped to this repository (no owner/repositories inputs) and to the two
+      # permissions release-please needs. Revoked automatically when the job ends.
+      - name: Mint GitHub App token
+        id: app-token
+        if: env.HAS_RELEASE_APP == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
 
   publish:
     name: Publish to crates.io
@@ -35,9 +65,13 @@ jobs:
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned by SHA, so the toolchain is named explicitly instead of being
+      # inferred from the `@stable` ref.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Run tests
         run: cargo test --all-features
