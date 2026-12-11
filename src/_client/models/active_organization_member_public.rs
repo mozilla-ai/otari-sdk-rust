@@ -11,7 +11,7 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-/// ActiveOrganizationMemberPublic : A member row joined to the identity behind it, as the roster shows it.  Field-for-field the platform's shape, so the ported roster page is not rewritten around a new contract, except that ``email`` is nullable here (a local operator identity has no sign-in address).  ``invitation_id`` and ``invitation_expires_at`` name an ``invited`` row's current invitation, which may have expired, so the roster can offer to revoke or reissue it.  ``is_sso_account`` records how the account came about, not whether the connection still admits it: an organization that repoints or drops its connection leaves the account provisioned by one and unable to sign in.  ``attribution_user_id`` is the addition the platform has no counterpart for. Keys, budgets, and usage attach to the gateway's string-keyed ``users`` row, not to this UUID identity, so this carries the ``user_id`` a caller passes to when minting a key for this member. It is null when no usable row exists (nobody minted one, or it was soft-deleted through soft-deleted), which is the signal not to offer this member as a key owner: key creation would refuse. How the two ids converge is the open question in otari-ai#1727; this field is the join until it is answered, and is what lets either answer land without the dashboard changing.
+/// ActiveOrganizationMemberPublic : A member row joined to the identity behind it, as a member list shows it.  Field-for-field the platform's shape, so the ported member page is not rewritten around a new contract, except that ``email`` is nullable here (a local operator identity has no sign-in address).  ``invitation_id`` and ``invitation_expires_at`` name an ``invited`` row's current invitation, which may have expired, so a caller can offer to revoke or reissue it.  ``is_sso_account`` records how the account came about, not whether the connection still admits it: an organization that repoints or drops its connection leaves the account provisioned by one and unable to sign in.  ``ended_reason`` says why a membership ended, and is null where the caller does not manage the organization. Withheld rather than zeroed, because a null would otherwise read as a membership nobody removed, and because it says that a named person refused an invitation.  ``attribution_user_id`` is the addition the platform has no counterpart for. Keys, budgets, and usage attach to the gateway's string-keyed ``users`` row, not to this UUID identity, so this carries the ``user_id`` a caller passes to when minting a key for this member. It is null when no usable row exists (nobody minted one, or it was soft-deleted through soft-deleted), which is the signal not to offer this member as a key owner: key creation would refuse. How the two ids converge is the open question in otari-ai#1727; this field is the join until it is answered, and is what lets either answer land without the dashboard changing.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActiveOrganizationMemberPublic {
     #[serde(
@@ -45,6 +45,14 @@ pub struct ActiveOrganizationMemberPublic {
         skip_serializing_if = "Option::is_none"
     )]
     pub email: Option<Option<String>>,
+    /// Why this membership grants nothing, for a caller who manages the organization. Null for a membership that has not ended, and for every caller who does not manage it.
+    #[serde(
+        rename = "ended_reason",
+        default,
+        with = "::serde_with::rust::double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ended_reason: Option<Option<EndedReason>>,
     #[serde(
         rename = "full_name",
         default,
@@ -100,7 +108,7 @@ pub struct ActiveOrganizationMemberPublic {
 }
 
 impl ActiveOrganizationMemberPublic {
-    /// A member row joined to the identity behind it, as the roster shows it.  Field-for-field the platform's shape, so the ported roster page is not rewritten around a new contract, except that ``email`` is nullable here (a local operator identity has no sign-in address).  ``invitation_id`` and ``invitation_expires_at`` name an ``invited`` row's current invitation, which may have expired, so the roster can offer to revoke or reissue it.  ``is_sso_account`` records how the account came about, not whether the connection still admits it: an organization that repoints or drops its connection leaves the account provisioned by one and unable to sign in.  ``attribution_user_id`` is the addition the platform has no counterpart for. Keys, budgets, and usage attach to the gateway's string-keyed ``users`` row, not to this UUID identity, so this carries the ``user_id`` a caller passes to when minting a key for this member. It is null when no usable row exists (nobody minted one, or it was soft-deleted through soft-deleted), which is the signal not to offer this member as a key owner: key creation would refuse. How the two ids converge is the open question in otari-ai#1727; this field is the join until it is answered, and is what lets either answer land without the dashboard changing.
+    /// A member row joined to the identity behind it, as a member list shows it.  Field-for-field the platform's shape, so the ported member page is not rewritten around a new contract, except that ``email`` is nullable here (a local operator identity has no sign-in address).  ``invitation_id`` and ``invitation_expires_at`` name an ``invited`` row's current invitation, which may have expired, so a caller can offer to revoke or reissue it.  ``is_sso_account`` records how the account came about, not whether the connection still admits it: an organization that repoints or drops its connection leaves the account provisioned by one and unable to sign in.  ``ended_reason`` says why a membership ended, and is null where the caller does not manage the organization. Withheld rather than zeroed, because a null would otherwise read as a membership nobody removed, and because it says that a named person refused an invitation.  ``attribution_user_id`` is the addition the platform has no counterpart for. Keys, budgets, and usage attach to the gateway's string-keyed ``users`` row, not to this UUID identity, so this carries the ``user_id`` a caller passes to when minting a key for this member. It is null when no usable row exists (nobody minted one, or it was soft-deleted through soft-deleted), which is the signal not to offer this member as a key owner: key creation would refuse. How the two ids converge is the open question in otari-ai#1727; this field is the join until it is answered, and is what lets either answer land without the dashboard changing.
     pub fn new(
         created_at: chrono::DateTime<chrono::FixedOffset>,
         role: String,
@@ -112,6 +120,7 @@ impl ActiveOrganizationMemberPublic {
             avatar_face: None,
             created_at,
             email: None,
+            ended_reason: None,
             full_name: None,
             invitation_expires_at: None,
             invitation_id: None,
@@ -123,5 +132,21 @@ impl ActiveOrganizationMemberPublic {
             user_id: None,
             workspaces: None,
         }
+    }
+}
+/// Why this membership grants nothing, for a caller who manages the organization. Null for a membership that has not ended, and for every caller who does not manage it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
+pub enum EndedReason {
+    #[serde(rename = "invitation_declined")]
+    InvitationDeclined,
+    #[serde(rename = "invitation_revoked")]
+    InvitationRevoked,
+    #[serde(rename = "removed_by_admin")]
+    RemovedByAdmin,
+}
+
+impl Default for EndedReason {
+    fn default() -> EndedReason {
+        Self::InvitationDeclined
     }
 }

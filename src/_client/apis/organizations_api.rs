@@ -135,6 +135,14 @@ pub enum OrganizationsRemoveActiveOrganizationMemberError {
     UnknownValue(serde_json::Value),
 }
 
+/// struct for typed errors of method [`organizations_restore_active_organization_member`]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum OrganizationsRestoreActiveOrganizationMemberError {
+    Status422(models::HttpValidationError),
+    UnknownValue(serde_json::Value),
+}
+
 /// struct for typed errors of method [`organizations_revoke_active_organization_member_invitation`]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -848,12 +856,13 @@ pub async fn organizations_list_active_organization_domains(
     }
 }
 
-/// List the members of the caller's active organization.  ``search`` narrows the page and the count together, so a caller offering these members as options can ask for the matches instead of filtering whatever page it happened to fetch.
+/// List the members of the caller's active organization.  ``search`` narrows the page and the count together, so a caller offering these members as options can ask for the matches instead of filtering whatever page it happened to fetch.  The views are exclusive: no member is in two of them.
 pub async fn organizations_list_active_organization_members(
     configuration: &configuration::Configuration,
     skip: Option<i32>,
     limit: Option<i32>,
     search: Option<&str>,
+    ended: Option<&str>,
 ) -> Result<
     models::ActiveOrganizationMembersPublic,
     Error<OrganizationsListActiveOrganizationMembersError>,
@@ -862,6 +871,7 @@ pub async fn organizations_list_active_organization_members(
     let p_query_skip = skip;
     let p_query_limit = limit;
     let p_query_search = search;
+    let p_query_ended = ended;
 
     let uri_str = format!(
         "{}/api/v1/organizations/me/members",
@@ -877,6 +887,9 @@ pub async fn organizations_list_active_organization_members(
     }
     if let Some(ref param_value) = p_query_search {
         req_builder = req_builder.query(&[("search", &param_value.to_string())]);
+    }
+    if let Some(ref param_value) = p_query_ended {
+        req_builder = req_builder.query(&[("ended", &param_value.to_string())]);
     }
     if let Some(ref user_agent) = configuration.user_agent {
         req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
@@ -1206,6 +1219,76 @@ pub async fn organizations_remove_active_organization_member(
     } else {
         let content = resp.text().await?;
         let entity: Option<OrganizationsRemoveActiveOrganizationMemberError> =
+            serde_json::from_str(&content).ok();
+        Err(Error::ResponseError(ResponseContent {
+            status,
+            content,
+            entity,
+        }))
+    }
+}
+
+/// Restore a member an owner or admin removed. Organization owners and admins only.  Refused with 409 for an invited membership, whose holder accepts the invitation themselves, and for a membership that anything other than a removal by an owner or admin ended. A membership that has not ended is returned unchanged.
+pub async fn organizations_restore_active_organization_member(
+    configuration: &configuration::Configuration,
+    organization_member_id: &str,
+) -> Result<
+    models::ActiveOrganizationMemberPublic,
+    Error<OrganizationsRestoreActiveOrganizationMemberError>,
+> {
+    // add a prefix to parameters to efficiently prevent name collisions
+    let p_path_organization_member_id = organization_member_id;
+
+    let uri_str = format!(
+        "{}/api/v1/organizations/me/members/{organization_member_id}/restore",
+        configuration.base_path,
+        organization_member_id = crate::apis::urlencode(p_path_organization_member_id)
+    );
+    let mut req_builder = configuration
+        .client
+        .request(reqwest::Method::POST, &uri_str);
+
+    if let Some(ref user_agent) = configuration.user_agent {
+        req_builder = req_builder.header(reqwest::header::USER_AGENT, user_agent.clone());
+    }
+    if let Some(ref apikey) = configuration.api_key {
+        let key = apikey.key.clone();
+        let value = match apikey.prefix {
+            Some(ref prefix) => format!("{} {}", prefix, key),
+            None => key,
+        };
+        req_builder = req_builder.header("x-api-key", value);
+    };
+    if let Some(ref apikey) = configuration.api_key {
+        let key = apikey.key.clone();
+        let value = match apikey.prefix {
+            Some(ref prefix) => format!("{} {}", prefix, key),
+            None => key,
+        };
+        req_builder = req_builder.header("Otari-Key", value);
+    };
+
+    let req = req_builder.build()?;
+    let resp = configuration.client.execute(req).await?;
+
+    let status = resp.status();
+    let content_type = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream");
+    let content_type = super::ContentType::from(content_type);
+
+    if !status.is_client_error() && !status.is_server_error() {
+        let content = resp.text().await?;
+        match content_type {
+            ContentType::Json => serde_json::from_str(&content).map_err(Error::from),
+            ContentType::Text => return Err(Error::from(serde_json::Error::custom("Received `text/plain` content type response that cannot be converted to `models::ActiveOrganizationMemberPublic`"))),
+            ContentType::Unsupported(unknown_type) => return Err(Error::from(serde_json::Error::custom(format!("Received `{unknown_type}` content type response that cannot be converted to `models::ActiveOrganizationMemberPublic`")))),
+        }
+    } else {
+        let content = resp.text().await?;
+        let entity: Option<OrganizationsRestoreActiveOrganizationMemberError> =
             serde_json::from_str(&content).ok();
         Err(Error::ResponseError(ResponseContent {
             status,
@@ -1553,7 +1636,7 @@ pub async fn organizations_update_active_organization_domain(
     }
 }
 
-/// Change a member's role or status. Organization owners and admins only.  Setting ``status`` to ``active`` is refused with 409 for an invited membership, whose holder accepts the invitation themselves, and for a suspended membership unless an owner or admin removed it and its holder has not refused an offer since.
+/// Change a member's role. Organization owners and admins only.
 pub async fn organizations_update_active_organization_member(
     configuration: &configuration::Configuration,
     organization_member_id: &str,

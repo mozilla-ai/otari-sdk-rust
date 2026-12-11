@@ -11,6 +11,7 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
+/// ActiveOrganizationMemberUpdateRequest : What an owner or admin may change about a member.  Not their status: a status is the result of an act, so each direction is its own request. Removal ends a membership, restoring brings one back, and the holder accepts their own invitation.  NOTE: Extra fields are refused rather than ignored, so a caller still sending a status is told rather than answered with a change that did not happen.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActiveOrganizationMemberUpdateRequest {
     #[serde(
@@ -20,21 +21,12 @@ pub struct ActiveOrganizationMemberUpdateRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub role: Option<Option<Role>>,
-    #[serde(
-        rename = "status",
-        default,
-        with = "::serde_with::rust::double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub status: Option<Option<Status>>,
 }
 
 impl ActiveOrganizationMemberUpdateRequest {
+    /// What an owner or admin may change about a member.  Not their status: a status is the result of an act, so each direction is its own request. Removal ends a membership, restoring brings one back, and the holder accepts their own invitation.  NOTE: Extra fields are refused rather than ignored, so a caller still sending a status is told rather than answered with a change that did not happen.
     pub fn new() -> ActiveOrganizationMemberUpdateRequest {
-        ActiveOrganizationMemberUpdateRequest {
-            role: None,
-            status: None,
-        }
+        ActiveOrganizationMemberUpdateRequest { role: None }
     }
 }
 ///
@@ -53,19 +45,5 @@ pub enum Role {
 impl Default for Role {
     fn default() -> Role {
         Self::Owner
-    }
-}
-///
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
-pub enum Status {
-    #[serde(rename = "active")]
-    Active,
-    #[serde(rename = "suspended")]
-    Suspended,
-}
-
-impl Default for Status {
-    fn default() -> Status {
-        Self::Active
     }
 }
