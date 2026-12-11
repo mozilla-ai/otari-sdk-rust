@@ -2,6 +2,8 @@
 //!
 //! The gateway emits OpenAI-format Server-Sent Events. Each event is a
 //! `data: {json}` line, and the stream terminates with `data: [DONE]`.
+//! A chat stream that closes before `[DONE]` without any `finish_reason`
+//! yields a terminal truncation error.
 
 use eventsource_stream::{Event, EventStreamError};
 use futures::StreamExt;
