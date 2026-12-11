@@ -376,8 +376,6 @@ pub mod content_15;
 pub use self::content_15::Content15;
 pub mod content_16;
 pub use self::content_16::Content16;
-pub mod content_17_inner;
-pub use self::content_17_inner::Content17Inner;
 pub mod content_2;
 pub use self::content_2::Content2;
 pub mod content_3;
