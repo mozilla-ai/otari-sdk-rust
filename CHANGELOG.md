@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.4.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.3.0...otari-0.4.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* a chat completion stream that ends without [DONE] and without a finish_reason now ends with an OtariError::Streaming item instead of finishing successfully.
+* a dropped stream no longer reconnects on its own, and a non-2xx response to a streaming call now returns a typed error from the call rather than an OtariError::Streaming item from the stream.
+* error detail strings say attempt_id= where they said correlation_id=, so code matching on that text needs updating. Reading the attempt ID at all now requires a gateway at 0.12.0 or later.
+* requests go to /api/v1 instead of /v1, so this SDK now requires a gateway that serves the /api/v1 prefix.
+
+### Features
+
+* regenerate SDK client core from Otari OpenAPI spec ([#72](https://github.com/mozilla-ai/otari-sdk-rust/issues/72)) ([d69f0dd](https://github.com/mozilla-ai/otari-sdk-rust/commit/d69f0dd0ccdedcb6aec6e0d8af2cc2ac2240f896))
+* regenerate SDK client core from Otari OpenAPI spec ([#75](https://github.com/mozilla-ai/otari-sdk-rust/issues/75)) ([3f69a65](https://github.com/mozilla-ai/otari-sdk-rust/commit/3f69a659725320332c5ecc7dcc44565ef784be11))
+* regenerate SDK client core from Otari OpenAPI spec ([#76](https://github.com/mozilla-ai/otari-sdk-rust/issues/76)) ([8168c75](https://github.com/mozilla-ai/otari-sdk-rust/commit/8168c75d8b8ebbc263eb9c35364b5ec1c593fb43))
+* regenerate the client core and call the gateway at /api/v1 ([#56](https://github.com/mozilla-ai/otari-sdk-rust/issues/56)) ([549464a](https://github.com/mozilla-ai/otari-sdk-rust/commit/549464aea88b42cb0ef1b154e9de13108c785acc))
+
+
+### Bug Fixes
+
+* adapt the shell to the regenerated client core ([#71](https://github.com/mozilla-ai/otari-sdk-rust/issues/71)) ([2f496fc](https://github.com/mozilla-ai/otari-sdk-rust/commit/2f496fc6b5baa726f1fe8f8d7bc244625eee1594))
+* read the renamed Otari-Attempt-ID response header ([#62](https://github.com/mozilla-ai/otari-sdk-rust/issues/62)) ([34bd64f](https://github.com/mozilla-ai/otari-sdk-rust/commit/34bd64f84275772a99335e59904f60d64e02fbde))
+* refuse to follow redirects ([5b1905a](https://github.com/mozilla-ai/otari-sdk-rust/commit/5b1905afb796173f6bbed2de9ffcef087059a24c))
+* report a chat stream that ends before [DONE] as truncated ([#70](https://github.com/mozilla-ai/otari-sdk-rust/issues/70)) ([60193ab](https://github.com/mozilla-ai/otari-sdk-rust/commit/60193ab5e3fb6e98e16c8d73a6ce94a5fe2cae40))
+
+
+### Code Refactoring
+
+* decode SSE directly and move to reqwest 0.13 ([#64](https://github.com/mozilla-ai/otari-sdk-rust/issues/64)) ([79d62dd](https://github.com/mozilla-ai/otari-sdk-rust/commit/79d62ddba6b0fce64f8cd7d3c3fa4118ea4dc46b))
+
 ## [0.3.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.2.0...otari-0.3.0) (2026-08-06)
 
 
