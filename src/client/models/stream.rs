@@ -3,7 +3,8 @@
 //! The gateway emits OpenAI-format Server-Sent Events. Each event is a
 //! `data: {json}` line, and the stream terminates with `data: [DONE]`.
 //! A chat stream that closes before `[DONE]` without any `finish_reason`
-//! yields a terminal truncation error.
+//! yields a terminal truncation error. An `{"error": ...}` event is yielded as
+//! a streaming error.
 
 use eventsource_stream::{Event, EventStreamError};
 use futures::StreamExt;
@@ -122,6 +123,14 @@ impl TryInto<CompletionStream> for GatewayStream {
                         }
 
                         match serde_json::from_str::<GatewayChunkRaw>(&msg.data) {
+                            // A failure after the response started arrives as an
+                            // error event, which has no choices.
+                            Ok(GatewayChunkRaw {
+                                error: Some(error), ..
+                            }) => Err(OtariError::Streaming {
+                                provider: "otari".into(),
+                                message: error_event_message(&error).into(),
+                            }),
                             Ok(raw) => {
                                 let chunk = raw.into_chunk(&state.model);
                                 if chunk.choices.iter().any(|c| c.finish_reason.is_some()) {
@@ -175,6 +184,7 @@ struct GatewayChunkRaw {
     choices: Option<Vec<RawChunkChoice>>,
     usage: Option<RawUsage>,
     system_fingerprint: Option<String>,
+    error: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -291,6 +301,14 @@ impl GatewayChunkRaw {
             system_fingerprint: self.system_fingerprint,
         }
     }
+}
+
+/// The `message` of an error event, or the whole error when it has none.
+fn error_event_message(error: &Value) -> String {
+    error
+        .get("message")
+        .and_then(Value::as_str)
+        .map_or_else(|| error.to_string(), str::to_string)
 }
 
 /// Extract reasoning content from a delta's extra fields.
