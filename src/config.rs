@@ -9,10 +9,31 @@ pub(crate) fn redact(secret: Option<&String>) -> Option<&'static str> {
     secret.is_some().then_some(REDACTED)
 }
 
+/// A base URL as `Debug` shows it: unchanged, except that userinfo
+/// (`user:password@`) becomes `[REDACTED]@`. A value with an `@` that does not
+/// look like `scheme://authority` is redacted whole.
+pub(crate) fn redact_url(url: Option<&String>) -> Option<String> {
+    let url = url?;
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Some(if url.contains('@') {
+            REDACTED.to_string()
+        } else {
+            url.clone()
+        });
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(authority_end);
+    Some(match authority.rfind('@') {
+        Some(at) => format!("{scheme}://{REDACTED}{}{tail}", &authority[at..]),
+        None => url.clone(),
+    })
+}
+
 /// Configuration for creating an Otari client.
 ///
-/// Its `Debug` output never shows the API key or any `extra` value (one of
-/// them may be a `platform_token`); the keys of `extra` stay visible.
+/// Its `Debug` output never shows the API key, any `extra` value (one of
+/// them may be a `platform_token`) or userinfo in the base URL; the keys of
+/// `extra` and the rest of the base URL stay visible.
 #[derive(Clone, Default)]
 pub struct Config {
     /// The API key (if not set, will try environment variable).
@@ -37,7 +58,7 @@ impl fmt::Debug for Config {
             extra.keys().map(|key| (key.as_str(), REDACTED)).collect();
         f.debug_struct("Config")
             .field("api_key", &redact(api_key.as_ref()))
-            .field("api_base", api_base)
+            .field("api_base", &redact_url(api_base.as_ref()))
             .field("extra", &extra)
             .finish()
     }

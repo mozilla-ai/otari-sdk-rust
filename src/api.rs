@@ -4,7 +4,7 @@
 //! For more control or connection reuse, use the `Otari` client directly.
 
 use crate::client::Otari;
-use crate::config::{redact, Config};
+use crate::config::{redact, redact_url, Config};
 use crate::error::Result;
 use crate::types::{
     ChatCompletion, CompletionParams, CompletionStream, Message, ReasoningEffort, RerankParams,
@@ -14,7 +14,8 @@ use serde_json::Value;
 
 /// Options for completion requests.
 ///
-/// Its `Debug` output shows the API key as `Some("[REDACTED]")`.
+/// Its `Debug` output shows the API key as `Some("[REDACTED]")` and hides
+/// userinfo in the base URL.
 #[derive(Clone, Default)]
 pub struct CompletionOptions {
     /// API key (if not set, uses environment variable).
@@ -101,7 +102,7 @@ impl std::fmt::Debug for CompletionOptions {
         } = self;
         f.debug_struct("CompletionOptions")
             .field("api_key", &redact(api_key.as_ref()))
-            .field("api_base", api_base)
+            .field("api_base", &redact_url(api_base.as_ref()))
             .field("tools", tools)
             .field("tool_choice", tool_choice)
             .field("temperature", temperature)
@@ -314,7 +315,8 @@ pub async fn completion_stream(
 
 /// Options for a rerank request.
 ///
-/// Its `Debug` output shows the API key as `Some("[REDACTED]")`.
+/// Its `Debug` output shows the API key as `Some("[REDACTED]")` and hides
+/// userinfo in the base URL.
 #[derive(Clone, Default)]
 pub struct RerankOptions {
     /// API key (if not set, uses environment variable).
@@ -345,7 +347,7 @@ impl std::fmt::Debug for RerankOptions {
         } = self;
         f.debug_struct("RerankOptions")
             .field("api_key", &redact(api_key.as_ref()))
-            .field("api_base", api_base)
+            .field("api_base", &redact_url(api_base.as_ref()))
             .field("top_n", top_n)
             .field("max_tokens_per_doc", max_tokens_per_doc)
             .field("user", user)
