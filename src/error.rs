@@ -98,6 +98,31 @@ pub enum OtariError {
         provider: ErrorStr,
     },
 
+    /// Permission denied - the gateway authenticated the caller but refused the
+    /// request for a policy reason (for example `model_not_allowed`,
+    /// `user_blocked` or `guardrail_violation`).
+    ///
+    /// Produced only when the gateway sends a recognized error code; a 401 or
+    /// 403 without one still maps to [`OtariError::Authentication`].
+    #[error("Permission denied by otari: {}", .0.message)]
+    PermissionDenied(Box<GatewayErrorDetails>),
+
+    /// Budget exceeded - a spending budget blocked the request (gateway code
+    /// `budget_exceeded`). [`GatewayErrorDetails::budget_scope`] and
+    /// [`GatewayErrorDetails::retry_after`] carry the scope and reset hint when
+    /// the gateway sends them.
+    #[error("Budget exceeded for otari: {}", .0.message)]
+    BudgetExceeded(Box<GatewayErrorDetails>),
+
+    /// Provider setup error - the gateway cannot serve the request until an
+    /// operator fixes its configuration (for example `provider_not_configured`
+    /// or `provider_credential_rejected`). Not retryable.
+    ///
+    /// Any HTTP 424 response maps here, including one without a recognized
+    /// code, because the gateway uses 424 only for setup failures.
+    #[error("Provider setup required for otari: {}", .0.message)]
+    ProviderSetup(Box<GatewayErrorDetails>),
+
     /// Serialization error - failed to serialize/deserialize data.
     #[error("Serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
@@ -105,6 +130,30 @@ pub enum OtariError {
     /// HTTP error - a network or HTTP error occurred.
     #[error("HTTP error: {0}")]
     Http(#[from] reqwest::Error),
+}
+
+/// Structured details of a gateway HTTP error.
+///
+/// Carried by [`OtariError::PermissionDenied`], [`OtariError::BudgetExceeded`]
+/// and [`OtariError::ProviderSetup`]. The struct is `#[non_exhaustive]` so
+/// fields can be added without a breaking change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GatewayErrorDetails {
+    /// HTTP status code of the gateway response.
+    pub status: u16,
+    /// Machine-readable gateway error code (from the `Otari-Error-Code` header
+    /// or the response body), when the gateway sent a well-formed one.
+    pub code: Option<String>,
+    /// Human-readable error detail from the response body.
+    pub message: String,
+    /// The gateway's `Otari-Request-ID` for the failed request, when present.
+    /// Never fabricated by the SDK.
+    pub request_id: Option<String>,
+    /// The `Retry-After` header value, when present.
+    pub retry_after: Option<String>,
+    /// The `Otari-Budget-Scope` header value, when present.
+    pub budget_scope: Option<String>,
 }
 
 /// A specialized Result type for otari operations.
@@ -170,6 +219,38 @@ impl OtariError {
             provider: PROVIDER_NAME.into(),
             operation: operation.into(),
         }
+    }
+
+    /// Structured gateway details, for errors that carry them.
+    ///
+    /// Returns `Some` for [`OtariError::PermissionDenied`],
+    /// [`OtariError::BudgetExceeded`] and [`OtariError::ProviderSetup`], and
+    /// `None` for every other variant. The older variants (such as
+    /// [`OtariError::RateLimit`] or [`OtariError::Authentication`]) keep their
+    /// existing fields for compatibility, so they cannot carry these details.
+    pub const fn gateway_details(&self) -> Option<&GatewayErrorDetails> {
+        match self {
+            Self::PermissionDenied(d) | Self::BudgetExceeded(d) | Self::ProviderSetup(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// HTTP status of the gateway response. See [`Self::gateway_details`] for
+    /// which variants carry it.
+    pub fn status(&self) -> Option<u16> {
+        self.gateway_details().map(|d| d.status)
+    }
+
+    /// Gateway error code (for example `budget_exceeded`). See
+    /// [`Self::gateway_details`] for which variants carry it.
+    pub fn gateway_code(&self) -> Option<&str> {
+        self.gateway_details().and_then(|d| d.code.as_deref())
+    }
+
+    /// The gateway's `Otari-Request-ID` for the failed request. See
+    /// [`Self::gateway_details`] for which variants carry it.
+    pub fn request_id(&self) -> Option<&str> {
+        self.gateway_details().and_then(|d| d.request_id.as_deref())
     }
 
     /// Create a new unsupported operation error when the provider name is
