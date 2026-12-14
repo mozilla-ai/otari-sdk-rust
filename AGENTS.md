@@ -19,8 +19,7 @@ This SDK is a **thin, hand-written shell over an OpenAPI-generated typed core**.
 
 ### Two auth modes (must both keep working)
 - **Platform** (`OTARI_AI_TOKEN`): `Authorization: Bearer`, base URL defaults to the hosted gateway.
-- **Self-hosted** (`GATEWAY_API_KEY` + `GATEWAY_API_BASE`, legacy aliases `OTARI_API_KEY` /
-  `OTARI_API_BASE`): `Otari-Key` header. Typed error mapping applies in both modes.
+- **Self-hosted** (`OTARI_API_KEY` + `OTARI_API_BASE`): `Otari-Key` header. Typed error mapping applies in both modes.
 
 ### Endpoint-coverage manifest
 `sdk-endpoints.txt` records which gateway endpoints this SDK surfaces (`[covered]`) and which it
@@ -98,8 +97,7 @@ This repo uses `cargo` (Rust 1.85+). For the full command set, see [CONTRIBUTING
 ## Security & Configuration Tips
 
 - Never commit secrets. Use environment variables or a local `.env` (gitignored) for API keys.
-- Platform mode: `OTARI_AI_TOKEN`. Self-hosted mode: `GATEWAY_API_KEY` + `GATEWAY_API_BASE`
-  (legacy aliases `OTARI_API_KEY` / `OTARI_API_BASE` are still read as a fallback).
+- Platform mode: `OTARI_AI_TOKEN`. Self-hosted mode: `OTARI_API_KEY` + `OTARI_API_BASE`.
 
 ## Writing style
 
