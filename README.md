@@ -6,117 +6,222 @@
 
 # Otari Rust Client SDK
 
+[![Crates.io](https://img.shields.io/crates/v/otari.svg)](https://crates.io/crates/otari)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
 <a href="https://discord.gg/4gf3zXrQUc">
     <img src="https://img.shields.io/static/v1?label=Chat%20on&message=Discord&color=blue&logo=Discord&style=flat-square" alt="Discord">
 </a>
 
-**Rust client for [otari](https://github.com/mozilla-ai/otari), the open-source core that powers [otari.ai](https://otari.ai).**
-Communicate with any LLM provider through otari using a single, typed interface.
+**Rust client for [Otari](https://github.com/mozilla-ai/otari), the open-source AI gateway behind [otari.ai](https://otari.ai).**
+Call any model provider through one typed, async interface.
 
-[Python SDK](https://github.com/mozilla-ai/otari-sdk-python) | [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts) | [Go SDK](https://github.com/mozilla-ai/otari-sdk-go) | [Documentation](https://mozilla-ai.github.io/otari/) | [Platform (Beta)](https://otari.ai/)
+[Python SDK](https://github.com/mozilla-ai/otari-sdk-python) | [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts) | [Go SDK](https://github.com/mozilla-ai/otari-sdk-go) | [Otari docs](https://github.com/mozilla-ai/otari/blob/main/docs/index.md) | [otari.ai](https://otari.ai/)
 
 </div>
 
-> New to otari? The [otari repo](https://github.com/mozilla-ai/otari) explains what it is and why you’d use it.
+The `otari` crate talks to an Otari gateway in either of its two deployments:
 
-## Quickstart
+- **Hosted**: the Otari platform at [otari.ai](https://otari.ai/), authenticated
+  with an API key from one of your workspaces.
+- **Self-hosted**: an [Otari gateway](https://github.com/mozilla-ai/otari) you
+  run yourself, authenticated with an API key that gateway issued.
 
-The fastest way to start is the **hosted gateway**. Grab a platform token from
-[otari.ai](https://otari.ai/), set it in your environment, and the SDK targets
-`https://api.otari.ai` automatically, no API key or base URL needed in code.
+The same code works against both; only the environment changes.
 
-```bash
-export OTARI_AI_TOKEN="your-platform-token"
-```
+## Requirements
 
-```rust
-use otari::{completion, Message, CompletionOptions};
-
-#[tokio::main]
-async fn main() -> otari::Result<()> {
-    let messages = vec![Message::user("Hello!")];
-
-    // No api_key / api_base: platform mode uses OTARI_AI_TOKEN against the
-    // hosted gateway (https://api.otari.ai).
-    let response = completion(
-        "openai:gpt-4o-mini",
-        messages,
-        CompletionOptions::default(),
-    ).await?;
-
-    println!("{}", response.content().unwrap_or_default());
-    Ok(())
-}
-```
+- Rust 1.85 or newer
+- An async runtime; the examples use [tokio](https://tokio.rs)
+- An API key for the hosted platform, or a running self-hosted gateway and one
+  of its API keys
 
 ## Installation
 
-### Requirements
+```bash
+cargo add otari
+cargo add tokio --features macros,rt-multi-thread
+```
 
-- Rust 1.85 or newer
-- Either a platform token for the hosted gateway, or a running
-  [otari](https://github.com/mozilla-ai/otari) instance for self-hosting
+The examples below also use `futures` (streaming) and `serde_json` (raw JSON
+bodies): `cargo add futures serde_json` when you need them.
 
-### Install
-
-This crate is not yet published to crates.io (publishing is tracked
-separately). Until then, depend on it directly from git:
+`cargo add otari` installs the latest release on crates.io, **0.74.0**.
+Sections marked **Unreleased** describe APIs on `main` that are not in 0.74.0
+and ship in the next release. To try them now, depend on the repository
+instead:
 
 ```toml
 [dependencies]
 otari = { git = "https://github.com/mozilla-ai/otari-sdk-rust" }
 ```
 
+## Quickstart
+
+This sends one chat completion. It reads everything from the environment, so
+no credential goes into your source.
+
+1. Create a project and add the dependencies:
+
+   ```bash
+   cargo new otari-quickstart
+   cd otari-quickstart
+   cargo add otari
+   cargo add tokio --features macros,rt-multi-thread
+   ```
+
+2. Replace `src/main.rs` with:
+
+   ```rust
+   use otari::{completion, CompletionOptions, Message};
+
+   #[tokio::main]
+   async fn main() -> Result<(), Box<dyn std::error::Error>> {
+       let model = std::env::var("OTARI_MODEL")
+           .map_err(|_| "set OTARI_MODEL to a model selector from the Models page")?;
+
+       let response = completion(
+           &model,
+           vec![Message::user("Say hello in one short sentence.")],
+           CompletionOptions::default(),
+       )
+       .await?;
+
+       println!("{}", response.content().unwrap_or_default());
+       Ok(())
+   }
+   ```
+
+3. Set the environment for your deployment and run it.
+
+   **Hosted (otari.ai)**: in [otari.ai](https://otari.ai/dashboard), open your
+   workspace, create a key on its **API keys** page (limit it to the models you
+   need under **More options**), and copy a model selector from its **Models**
+   page with **Use this model**. See the
+   [hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/quickstart.md).
+
+   ```bash
+   export OTARI_AI_TOKEN="otk_..."   # the workspace API key
+   export OTARI_MODEL="..."          # the selector you copied
+   cargo run
+   ```
+
+   The SDK sends the key as `Authorization: Bearer` to `https://api.otari.ai`.
+   `OTARI_API_BASE` overrides that default even in hosted mode, so for an
+   account in the United States unset a stale value
+   (`unset OTARI_API_BASE`) or set it to `https://api.otari.ai`. For an account
+   in the European Union, `export OTARI_API_BASE="https://eu.api.otari.ai"`.
+
+   **Self-hosted**: start a gateway with the
+   [self-hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/self-hosted-quickstart.md),
+   create a key on its dashboard's **API keys** page, and copy a model from its
+   **Models** page (selectors look like `openai:gpt-4o-mini`).
+
+   `OTARI_AI_TOKEN` wins over `OTARI_API_KEY` when both are set, so unset it
+   when you switch to a self-hosted gateway:
+
+   ```bash
+   unset OTARI_AI_TOKEN
+   export OTARI_API_BASE="http://localhost:8000"
+   export OTARI_API_KEY="..."                  # the gateway API key
+   export OTARI_MODEL="openai:gpt-4o-mini"
+   cargo run
+   ```
+
 ## Authentication
 
-There are two ways to authenticate, depending on where the gateway runs.
+The SDK picks an auth mode when it builds a client, from the code first and
+then the environment:
 
-**Platform mode (recommended)**: uses `Authorization: Bearer` platform-mode
-auth against the hosted gateway. Set the platform token in your environment and
-leave `api_key` / `api_base` unset; the base URL defaults to
-`https://api.otari.ai`:
+| Mode | Set | Sent as | Base URL default |
+|---|---|---|---|
+| Hosted | `OTARI_AI_TOKEN` | `Authorization: Bearer <key>` | `https://api.otari.ai` |
+| Self-hosted | `OTARI_API_KEY` and `OTARI_API_BASE` | `Otari-Key: Bearer <key>` | none; the base URL is required |
 
-```bash
-export OTARI_AI_TOKEN="your-platform-token"
-```
+| Variable | Purpose |
+|---|---|
+| `OTARI_AI_TOKEN` | API key for the hosted platform (`otk_...`), from a workspace's **API keys** page |
+| `OTARI_API_KEY` | API key for a self-hosted gateway |
+| `OTARI_API_BASE` | Gateway base URL (origin only, see below) |
 
-**Self-hosted gateway**: point the SDK at your own gateway with an API key
-(sent as the `Otari-Key` header) and an explicit base URL:
+Resolution order:
+
+1. An API key passed in code (`CompletionOptions::with_api_key`,
+   `RerankOptions { api_key, .. }` or `Config::new`) selects self-hosted mode,
+   even when `OTARI_AI_TOKEN` is set.
+2. Otherwise `OTARI_AI_TOKEN` selects hosted mode. It wins over
+   `OTARI_API_KEY`, so unset it when you target a self-hosted gateway.
+3. Otherwise `OTARI_API_KEY` is sent as `Otari-Key`.
+
+The base URL comes from the code (`.api_base(...)`, `Config::with_api_base`),
+then `OTARI_API_BASE`, then `https://api.otari.ai` in hosted mode. A base URL
+from the code or `OTARI_API_BASE` replaces the hosted default in either mode.
+In self-hosted mode with no base URL, building the client fails with
+`api_base is required`.
+
+Any origin works, which is how a self-hosted gateway or a test server is
+reached. The SDK sends your key to whatever origin is configured, so point it
+only at a gateway you trust.
+
+To configure a self-hosted gateway in code instead:
 
 ```rust
-let options = CompletionOptions::with_api_key("your-gateway-key")
+use otari::{completion, CompletionOptions, Message};
+
+let options = CompletionOptions::with_api_key(std::env::var("OTARI_API_KEY")?)
     .api_base("http://localhost:8000");
+let response = completion("openai:gpt-4o-mini", vec![Message::user("Hi")], options).await?;
 ```
 
-Or via environment variables:
+For the `Otari` client, pass `Config::new(key).with_api_base(base)` to
+`Otari::from_config`, or `Config::default()` to read the environment.
 
-```bash
-export OTARI_API_KEY="your-gateway-key"
-export OTARI_API_BASE="http://localhost:8000"
-```
+### Base URL
 
-| Variable         | Purpose                                  |
-|------------------|------------------------------------------|
-| `OTARI_AI_TOKEN` | Platform token for the hosted gateway    |
-| `OTARI_API_KEY`  | API key for a self-hosted gateway        |
-| `OTARI_API_BASE` | Gateway base URL                         |
+Set the base URL to the gateway's **origin**: scheme, host and port, such as
+`https://api.otari.ai`, `https://eu.api.otari.ai` or `http://localhost:8000`.
+The SDK appends `/api/v1/...` to every request itself, and trims a trailing
+slash.
+
+Do not append `/api` or `/api/v1`. The gateway docs give
+`https://api.otari.ai/api/v1` as the base URL for OpenAI clients, but this SDK
+adds that path itself: with `OTARI_API_BASE=https://api.otari.ai/api/v1`,
+requests go to `/api/v1/api/v1/...`, and the gateway's 404 surfaces as
+`OtariError::ModelNotFound` on every call.
 
 ## Usage
 
-The high-level free functions (`completion`, `completion_stream`, `rerank`)
-build a client per call from `CompletionOptions` / `RerankOptions`. For the
-remaining endpoints, build an `Otari` client once with `Otari::from_config` and
-call its methods. In every example below, credentials come from the environment
-(`Config::default()` / `CompletionOptions::default()`); swap in
-`CompletionOptions::with_api_key(...).api_base(...)` or an explicit `Config` for
-a self-hosted gateway.
+Every example reads credentials from the environment (`Config::default()`,
+`CompletionOptions::default()`), so it runs in either mode. Model selectors
+such as `openai:gpt-4o-mini` are self-hosted examples; use one your
+deployment's **Models** page or `list_models` returns.
+
+The free functions (`completion`, `completion_stream`, `rerank`) build a
+client per call. For everything else, build an `Otari` client once with
+`Otari::from_config` and call its methods.
+
+| Endpoint | Rust API | Since |
+|---|---|---|
+| `POST /api/v1/chat/completions` | `completion`, `completion_stream`, `Otari::completion`, `Otari::completion_stream`, `Otari::chat` | 0.74.0 |
+| `POST /api/v1/responses` | `Otari::response`, `Otari::response_stream` | 0.74.0 |
+| `POST /api/v1/messages` | `Otari::message`, `Otari::message_stream`, `Otari::count_tokens` | 0.74.0 |
+| `POST /api/v1/embeddings` | `Otari::embedding` | 0.74.0 |
+| `GET /api/v1/models` | `Otari::list_models` | 0.74.0 |
+| `POST /api/v1/moderations` | `Otari::moderation` | 0.74.0 |
+| `POST /api/v1/rerank` | `rerank`, `Otari::rerank` | 0.74.0 |
+| `POST /api/v1/images/generations` | `Otari::image_generation` | 0.74.0 |
+| `POST /api/v1/audio/speech`, `/audio/transcriptions` | `Otari::speech`, `Otari::transcription` | 0.74.0 |
+| `/api/v1/batches` | `Otari::create_batch`, `retrieve_batch`, `cancel_batch`, `list_batches`, `retrieve_batch_results` | 0.74.0 |
+| Keys, users, budgets, pricing, usage | `Otari::control_plane(master_key)` | 0.74.0, self-hosted only: these routes take the gateway's master key, which a hosted workspace does not have |
+| Response metadata, diagnostics, idempotency keys, timeouts | see the sections below | Unreleased |
+
+Hosted and self-hosted gateways serve the same inference routes. Whether a
+model supports a route depends on its provider; check the **Models** page.
 
 ### Chat completions
 
 ```rust
-use otari::{completion, Message, CompletionOptions};
+use otari::{completion, CompletionOptions, Message};
 
 let messages = vec![
     Message::system("You are a helpful assistant."),
@@ -132,11 +237,14 @@ let response = completion(
 println!("{}", response.content().unwrap_or_default());
 ```
 
+To route to another provider, change the model selector, for example
+`anthropic:claude-3-5-sonnet`; the rest of the call stays the same.
+
 ### Streaming
 
 ```rust
-use otari::{completion_stream, Message, CompletionOptions, ChunkAccumulator};
 use futures::StreamExt;
+use otari::{completion_stream, ChunkAccumulator, CompletionOptions, Message};
 
 let messages = vec![Message::user("Tell me a story")];
 
@@ -150,7 +258,7 @@ let mut accumulator = ChunkAccumulator::new();
 while let Some(chunk) = stream.next().await {
     let chunk = chunk?;
     if let Some(content) = chunk.content() {
-        print!("{}", content);
+        print!("{content}");
     }
     accumulator.add(&chunk);
 }
@@ -158,11 +266,22 @@ while let Some(chunk) = stream.next().await {
 println!("\nTotal tokens: {:?}", accumulator.usage);
 ```
 
+Dropping the stream closes the connection. A gateway error event, or a body
+that ends before `[DONE]` or a `finish_reason`, ends the stream with one
+`OtariError::Streaming` item, and nothing is yielded after it.
+
+> **Unreleased.** On `main`, `response_stream` and `message_stream` follow the
+> same rules: an error event, or a body that ends before `response.completed`
+> or `message_stop`, ends the stream with one `OtariError::Streaming` item, and
+> Messages `ping` events are skipped. In 0.74.0 they yield error events as
+> ordinary items and end silently when the body is cut short. `main` also
+> yields the final usage-only chunk (`choices: []`) of a chat stream, which
+> 0.74.0 drops.
+
 ### Responses API
 
-The OpenAI-style Responses API is available on the `Otari` client via
-`client.response(...)`. The gateway's responses payload has no single typed
-model, so this returns the raw `serde_json::Value`. Use
+The OpenAI-style Responses API returns the raw `serde_json::Value`, since the
+gateway's responses payload has no single typed model. Use
 `client.response_stream(...)` for the streamed form.
 
 ```rust
@@ -183,10 +302,9 @@ println!("{}", resp["id"]);
 
 ### Messages API
 
-The Anthropic-style `/messages` endpoint is available via
-`client.message(...)`. The request must include `max_tokens`, and the response
-is returned as a raw `serde_json::Value`. Use `client.message_stream(...)` for
-streaming.
+The Anthropic-style `/messages` endpoint requires `max_tokens` and returns a
+raw `serde_json::Value`. Use `client.message_stream(...)` for streaming and
+`client.count_tokens(...)` for `/messages/count_tokens`.
 
 ```rust
 use otari::{Config, Otari};
@@ -205,11 +323,262 @@ let resp = client
 println!("{}", resp["id"]);
 ```
 
+### Embeddings
+
+`client.embedding(...)` returns the generated typed `CreateEmbeddingResponse`.
+
+```rust
+use otari::{Config, Otari};
+use serde_json::json;
+
+let client = Otari::from_config(Config::default())?;
+
+let resp = client
+    .embedding(json!({
+        "model": "openai:text-embedding-3-small",
+        "input": "The quick brown fox",
+    }))
+    .await?;
+
+println!("vector length: {}", resp.data[0].embedding.len());
+```
+
+### Listing models
+
+`client.list_models(...)` lists the models the key can route to. Pass
+`Some(provider)` to scope it to one provider, or `None` for all. Every key can
+read the model list, whatever its scopes.
+
+```rust
+use otari::{Config, Otari};
+
+let client = Otari::from_config(Config::default())?;
+
+let models = client.list_models(None).await?;
+for model in models {
+    println!("{}", model.id);
+}
+```
+
+### Moderation
+
+`client.moderation(...)` calls `POST /api/v1/moderations` and returns an
+OpenAI-compatible response:
+
+```rust
+use otari::{Config, ModerationInput, ModerationParams, Otari};
+
+let client = Otari::from_config(Config::default())?;
+
+let resp = client
+    .moderation(
+        ModerationParams::new(
+            "openai:omni-moderation-latest",
+            ModerationInput::Text("hurt someone".into()),
+        )
+        .with_user("user_123"),
+    )
+    .await?;
+
+if resp.results[0].flagged {
+    println!("unsafe input");
+}
+```
+
+Only providers with moderation support succeed; others return
+`OtariError::Unsupported { provider, operation: "moderation" }` (or
+`"multimodal_moderation"` when the request used image parts).
+
+### Reranking
+
+`rerank` returns results sorted by `relevance_score`, highest first.
+
+```rust
+use otari::{rerank, RerankOptions};
+
+let documents = vec![
+    "The capital of France is Paris.".to_string(),
+    "Bananas are a good source of potassium.".to_string(),
+];
+
+let response = rerank(
+    "cohere:rerank-v3.5",
+    "What is the capital of France?",
+    documents,
+    RerankOptions::default(),
+).await?;
+
+for result in &response.results {
+    println!("doc {} scored {}", result.index, result.relevance_score);
+}
+```
+
+### Image generation
+
+`client.image_generation(...)` calls `POST /api/v1/images/generations` and
+returns the generated core's typed `ImagesResponse` (`created` plus
+`data: Option<Option<Vec<ImgImage>>>`, where each `ImgImage` carries `url`,
+`b64_json` and `revised_prompt`):
+
+```rust
+use otari::{Config, ImageGenerationParams, Otari};
+
+let client = Otari::from_config(Config::default())?;
+
+let result = client
+    .image_generation(
+        ImageGenerationParams::new("openai:dall-e-3", "a red bicycle")
+            .with_size("1024x1024"),
+    )
+    .await?;
+
+if let Some(image) = result.data.flatten().and_then(|data| data.into_iter().next()) {
+    if let Some(url) = image.url.flatten() {
+        println!("{url}");
+    }
+}
+```
+
+### Audio (speech and transcription)
+
+`client.speech(...)` synthesizes speech (`POST /api/v1/audio/speech`) and
+returns the raw audio as `bytes::Bytes`:
+
+```rust
+use otari::{Config, Otari, SpeechParams};
+
+let client = Otari::from_config(Config::default())?;
+
+let audio = client
+    .speech(SpeechParams::new("openai:tts-1", "Hello there!", "alloy"))
+    .await?;
+std::fs::write("speech.mp3", &audio)?;
+```
+
+`client.transcription(...)` uploads audio as multipart form data
+(`POST /api/v1/audio/transcriptions`). The `TranscriptionResult` has exactly
+one field set, chosen by the response content type: `json` for the default
+`json` and `verbose_json` formats, or `text` for `text`, `srt` and `vtt`.
+
+```rust
+use otari::{Config, Otari, TranscriptionParams};
+
+let client = Otari::from_config(Config::default())?;
+let audio = std::fs::read("speech.mp3")?;
+
+let result = client
+    .transcription(
+        TranscriptionParams::new("openai:whisper-1", audio).with_filename("speech.mp3"),
+    )
+    .await?;
+
+if let Some(json) = result.json {
+    println!("{}", json["text"]);
+} else if let Some(text) = result.text {
+    println!("{text}");
+}
+```
+
+### Batch operations
+
+```rust
+use otari::{BatchRequestItem, BatchStatus, Config, CreateBatchParams, Otari};
+use serde_json::json;
+
+let client = Otari::from_config(Config::default())?;
+
+let params = CreateBatchParams::new(
+    "openai:gpt-4o-mini",
+    vec![
+        BatchRequestItem {
+            custom_id: "req-1".to_string(),
+            body: json!({
+                "messages": [{"role": "user", "content": "Hello"}],
+                "max_tokens": 50,
+            }),
+        },
+    ],
+)
+.completion_window("24h");
+
+let batch = client.create_batch(params).await?;
+println!("Batch ID: {}", batch.id);
+
+// Poll status, fetch results, or cancel (provider scopes the lookup):
+let provider = batch.provider.as_deref().unwrap_or("openai");
+let batch = client.retrieve_batch(&batch.id, provider).await?;
+if batch.status == BatchStatus::Completed {
+    let results = client.retrieve_batch_results(&batch.id, provider).await?;
+    println!("results: {}", results.results.len());
+}
+```
+
+### Tool calling
+
+```rust
+use otari::{completion, CompletionOptions, Message, Tool, ToolChoice};
+use serde_json::json;
+
+let weather_tool = Tool::function("get_weather", "Get the current weather")
+    .parameters(json!({
+        "type": "object",
+        "properties": {
+            "location": {
+                "type": "string",
+                "description": "City name"
+            }
+        },
+        "required": ["location"]
+    }))
+    .build();
+
+let messages = vec![Message::user("What's the weather in Paris?")];
+let options = CompletionOptions::default()
+    .tools(vec![weather_tool])
+    .tool_choice(ToolChoice::auto());
+
+let response = completion("openai:gpt-4o-mini", messages, options).await?;
+
+if let Some(tool_calls) = &response.choices[0].message.tool_calls {
+    for call in tool_calls {
+        println!("Function: {}", call.function.name);
+        println!("Arguments: {}", call.function.arguments);
+    }
+}
+```
+
+### Extended thinking
+
+For models that support extended thinking (reasoning):
+
+```rust
+use otari::{completion, CompletionOptions, Message, ReasoningEffort};
+
+let messages = vec![Message::user("Solve this step by step: What is 15% of 240?")];
+
+let options = CompletionOptions::default()
+    .reasoning_effort(ReasoningEffort::Medium)
+    .max_tokens(16000);
+
+let response = completion(
+    "anthropic:claude-3-5-sonnet",
+    messages,
+    options,
+).await?;
+
+if let Some(reasoning) = &response.choices[0].message.reasoning {
+    println!("Thinking: {}", reasoning.content);
+}
+println!("Answer: {}", response.content().unwrap_or_default());
+```
+
 ### Response metadata
 
-Use `with_response_metadata()` on the `Otari` client to read the gateway's
-`Otari-Request-ID` from successful Chat, Messages, and Responses calls. The
-ID is available in both hosted and standalone deployments.
+> **Unreleased.** Not in 0.74.0.
+
+`with_response_metadata()` on the `Otari` client returns the gateway's
+`Otari-Request-ID` with successful Chat, Messages, and Responses calls, in both
+hosted and self-hosted deployments.
 
 ```rust
 use otari::{Config, Otari};
@@ -228,6 +597,8 @@ For streaming calls, read `request_id` as soon as the method returns and poll
 the stream in `data`. The ID is `None` if the response omits the header.
 
 #### Per-call diagnostics
+
+> **Unreleased.** Not in 0.74.0.
 
 `with_diagnostics()` returns a `ResponseMetadata` with every successful Chat,
 Messages, and Responses call. It comes only from that call's HTTP response; the
@@ -287,261 +658,9 @@ back to `NotReported`, and a stream dropped early never reports one.
 is a separate view so that existing code that builds or destructures
 `OtariResponse` keeps compiling.
 
-### Embeddings
-
-Create embeddings via `client.embedding(...)`, which returns the generated
-typed `CreateEmbeddingResponse`.
-
-```rust
-use otari::{Config, Otari};
-use serde_json::json;
-
-let client = Otari::from_config(Config::default())?;
-
-let resp = client
-    .embedding(json!({
-        "model": "openai:text-embedding-3-small",
-        "input": "The quick brown fox",
-    }))
-    .await?;
-
-println!("vector length: {}", resp.data[0].embedding.len());
-```
-
-### Listing models
-
-List the models the gateway can route to with `client.list_models(...)`. Pass
-`Some(provider)` to scope the list to one provider, or `None` for all.
-
-```rust
-use otari::{Config, Otari};
-
-let client = Otari::from_config(Config::default())?;
-
-let models = client.list_models(None).await?;
-for model in models {
-    println!("{}", model.id);
-}
-```
-
-### Moderation
-
-The `Otari` client exposes a `moderation` method that calls
-`POST /api/v1/moderations` and returns an OpenAI-compatible response:
-
-```rust
-use otari::{Config, ModerationInput, ModerationParams, Otari};
-
-let client = Otari::from_config(Config::default())?;
-
-let resp = client
-    .moderation(
-        ModerationParams::new(
-            "openai:omni-moderation-latest",
-            ModerationInput::Text("hurt someone".into()),
-        )
-        .with_user("user_123"),
-    )
-    .await?;
-
-if resp.results[0].flagged {
-    println!("unsafe input");
-}
-```
-
-Only upstream providers with moderation support will succeed; others
-return `OtariError::Unsupported { provider, operation: "moderation" }`
-(or `"multimodal_moderation"` when the request used image parts).
-
-### Reranking
-
-Rerank documents by relevance to a query with the `rerank` free function.
-Results come back sorted by `relevance_score` descending.
-
-```rust
-use otari::{rerank, RerankOptions};
-
-let documents = vec![
-    "The capital of France is Paris.".to_string(),
-    "Bananas are a good source of potassium.".to_string(),
-];
-
-let response = rerank(
-    "cohere:rerank-v3.5",
-    "What is the capital of France?",
-    documents,
-    RerankOptions::default(),
-).await?;
-
-for result in &response.results {
-    println!("doc {} scored {}", result.index, result.relevance_score);
-}
-```
-
-### Image generation
-
-Generate images with `client.image_generation(...)`, which calls
-`POST /api/v1/images/generations` and returns the typed `ImagesResponse` from the
-generated core (`created` plus `data: Option<Option<Vec<ImgImage>>>`, where each
-`ImgImage` carries `url` / `b64_json` / `revised_prompt`):
-
-```rust
-use otari::{Config, ImageGenerationParams, Otari};
-
-let client = Otari::from_config(Config::default())?;
-
-let result = client
-    .image_generation(
-        ImageGenerationParams::new("openai:dall-e-3", "a red bicycle")
-            .with_size("1024x1024"),
-    )
-    .await?;
-
-if let Some(image) = result.data.flatten().and_then(|data| data.into_iter().next()) {
-    if let Some(url) = image.url.flatten() {
-        println!("{url}");
-    }
-}
-```
-
-### Audio (speech and transcription)
-
-`client.speech(...)` synthesizes text to speech (`POST /api/v1/audio/speech`) and
-returns the raw audio as `bytes::Bytes`, since the gateway responds with binary
-audio rather than JSON:
-
-```rust
-use otari::{Config, Otari, SpeechParams};
-
-let client = Otari::from_config(Config::default())?;
-
-let audio = client
-    .speech(SpeechParams::new("openai:tts-1", "Hello there!", "alloy"))
-    .await?;
-std::fs::write("speech.mp3", &audio)?;
-```
-
-`client.transcription(...)` transcribes audio (`POST /api/v1/audio/transcriptions`).
-The audio bytes are uploaded as multipart form data, and the result is returned
-as a `TranscriptionResult` with exactly one field populated, chosen by the
-response content type: `json` (parsed JSON) for the default `json` /
-`verbose_json` formats, or `text` (a string) for the `text` / `srt` / `vtt`
-formats.
-
-```rust
-use otari::{Config, Otari, TranscriptionParams};
-
-let client = Otari::from_config(Config::default())?;
-let audio = std::fs::read("speech.mp3")?;
-
-let result = client
-    .transcription(
-        TranscriptionParams::new("openai:whisper-1", audio).with_filename("speech.mp3"),
-    )
-    .await?;
-
-if let Some(json) = result.json {
-    println!("{}", json["text"]);
-} else if let Some(text) = result.text {
-    println!("{text}");
-}
-```
-
-### Batch operations
-
-```rust
-use otari::{BatchRequestItem, BatchStatus, Config, CreateBatchParams, Otari};
-use serde_json::json;
-
-let client = Otari::from_config(Config::default())?;
-
-let params = CreateBatchParams::new(
-    "openai:gpt-4o-mini",
-    vec![
-        BatchRequestItem {
-            custom_id: "req-1".to_string(),
-            body: json!({
-                "messages": [{"role": "user", "content": "Hello"}],
-                "max_tokens": 50,
-            }),
-        },
-    ],
-)
-.completion_window("24h");
-
-let batch = client.create_batch(params).await?;
-println!("Batch ID: {}", batch.id);
-
-// Poll status, fetch results, or cancel (provider scopes the lookup):
-let provider = batch.provider.as_deref().unwrap_or("openai");
-let batch = client.retrieve_batch(&batch.id, provider).await?;
-if batch.status == BatchStatus::Completed {
-    let results = client.retrieve_batch_results(&batch.id, provider).await?;
-    println!("results: {}", results.results.len());
-}
-```
-
-### Error handling
-
-```rust
-use otari::{completion, OtariError};
-
-match completion(model, messages, options).await {
-    Ok(response) => println!("{}", response.content().unwrap_or_default()),
-    Err(OtariError::RateLimit { provider, message }) => {
-        eprintln!("Rate limited by {}: {}", provider, message);
-    }
-    Err(OtariError::Authentication { provider, message }) => {
-        eprintln!("Auth failed for {}: {}", provider, message);
-    }
-    Err(OtariError::BudgetExceeded(details)) => {
-        eprintln!(
-            "Budget exceeded ({:?}), retry after {:?}",
-            details.budget_scope, details.retry_after
-        );
-    }
-    Err(e) => eprintln!("Error: {} (request ID {:?})", e, e.request_id()),
-}
-```
-
-When the gateway sends a machine-readable error code (the `Otari-Error-Code`
-header or a `code` field in the body), the SDK classifies the error by that code
-before falling back to the HTTP status:
-
-- `OtariError::BudgetExceeded`: `budget_exceeded`.
-- `OtariError::PermissionDenied`: policy refusals such as `model_not_allowed`,
-  `user_blocked` or `guardrail_violation`. These are not authentication failures.
-- `OtariError::ProviderSetup`: setup the operator must fix, such as
-  `provider_not_configured` or `provider_credential_rejected`, and any HTTP 424.
-- `rate_limited`, `insufficient_funds`, `invalid_model` and
-  `context_length_exceeded` map to the existing `RateLimit`, `Provider`,
-  `ModelNotFound` and `ContextLengthExceeded` variants.
-
-A 401 or 403 without a recognized code is still `OtariError::Authentication`.
-Calls made with an idempotency key map as follows; see
-[Retrying safely](#retrying-safely):
-
-| Response or failure | Variant |
-|---|---|
-| 409 on a keyed chat, messages or responses call | `OtariError::IdempotencyInFlight`, with `retry_after_secs()` (the gateway sends `5`) |
-| 409 without a key | unchanged (`BatchNotComplete` for `chat`, `message` and `response`; `Provider` for `completion`) |
-| 422 for a key reused with a different request | `OtariError::InvalidRequest`, unchanged |
-| Connection lost before the answer arrived | `OtariError::Http`: outcome unknown |
-| An SDK timeout expired | `OtariError::Timeout`: outcome unknown |
-
-`PermissionDenied`, `BudgetExceeded`, `ProviderSetup` and `IdempotencyInFlight`
-carry a `GatewayErrorDetails` with the status, code,
-message, `Otari-Request-ID`, `Retry-After` and `Otari-Budget-Scope` values. The
-`status()`, `gateway_code()` and `request_id()` accessors return them; they
-return `None` for the older variants, whose fields are unchanged for
-compatibility.
-
-The SDK never follows a redirect, because the request carries credentials and a
-redirect may name another host. A redirect from the gateway fails with
-`OtariError::Http(e)` where `e.is_redirect()` is true; set the base URL to the
-address the gateway answers on.
-
 ### Retrying safely
+
+> **Unreleased.** Not in 0.74.0.
 
 A call can fail after the gateway has already run and billed it: the connection
 drops on the way back, or an SDK timeout expires first. Retrying blindly could
@@ -549,7 +668,10 @@ run and bill the request twice. An idempotency key lets the gateway recognize
 the retry and answer it with the stored response instead.
 
 ```rust
-use otari::{OtariError, RequestOptions};
+use otari::{CompletionParams, Config, Message, Otari, OtariError, RequestOptions};
+
+let client = Otari::from_config(Config::default())?;
+let params = CompletionParams::new("openai:gpt-4o-mini", vec![Message::user("Hello")]);
 
 // Pick the key yourself (a UUIDv4 is a good choice) and keep it for every
 // retry of this request. The SDK never makes one up.
@@ -615,6 +737,9 @@ Use a real backoff and an attempt limit in place of the bare `continue`.
 
 ### Timeouts and cancellation
 
+> **Unreleased.** `Otari::with_timeouts` and `OtariError::Timeout` are not in
+> 0.74.0. Cancelling by dropping a future or a stream works in both.
+
 The SDK sets no timeouts by default. `Otari::with_timeouts` adds any of four
 independent limits:
 
@@ -627,9 +752,9 @@ independent limits:
 
 ```rust
 use std::time::Duration;
-use otari::{Otari, Timeout, Timeouts};
+use otari::{CompletionParams, Config, Message, Otari, Timeout, Timeouts};
 
-let client = Otari::from_config(config)?.with_timeouts(
+let client = Otari::from_config(Config::default())?.with_timeouts(
     Timeouts::new()
         .connect(Duration::from_secs(5))
         .total(Duration::from_secs(120))
@@ -638,6 +763,7 @@ let client = Otari::from_config(config)?.with_timeouts(
 
 // Per call: clone the client (cheap, it shares the connection pool) and
 // override field by field. Unset knobs inherit; `Timeout::Disabled` turns one off.
+let params = CompletionParams::new("openai:gpt-4o-mini", vec![Message::user("Hello")]);
 let stream = client
     .clone()
     .with_timeouts(Timeouts::new().idle(Timeout::Disabled))?
@@ -674,81 +800,108 @@ and `total` too, and report expiry as the generated core's `reqwest::Error`.
 Cancelling a request stops further generation, but the gateway still settles
 the work already done, so a cancelled or timed-out call may still be charged.
 
-### Tool calling
+## Errors
+
+Every call returns `otari::Result<T>`, whose error is `OtariError`. Gateway
+HTTP errors map to these variants:
+
+| Variant | On `main` | In 0.74.0 |
+|---|---|---|
+| `Authentication` | 401 or 403 without a recognized error code | 401 or 403 |
+| `PermissionDenied` | Unreleased. Policy refusals: `model_not_allowed`, `model_not_serving`, `user_blocked`, `user_mismatch`, `private_inference_not_allowed`, `country_not_supported`, `web_access_disabled`, `end_user_budget_not_allowed`, `end_user_limit_reached`, `guardrail_violation` | `Authentication` (403) |
+| `BudgetExceeded` | Unreleased. `budget_exceeded` (403), with `Otari-Budget-Scope` and `Retry-After` | `Authentication` (403) |
+| `ProviderSetup` | Unreleased. Any 424, such as `provider_not_configured`, `provider_credential_rejected` or `guardrail_not_configured`: an operator must fix the gateway; do not retry | `Provider` (`HTTP 424: ...`) |
+| `RateLimit` | 429, or `rate_limited` / `upstream_rate_limited` | 429 |
+| `ModelNotFound` | 404, or `model_not_found` / `invalid_model` | 404 |
+| `ContextLengthExceeded` | `context_length_exceeded` | `Provider` (`HTTP 400: ...`) |
+| `InvalidRequest` | Any other 400 or 422; also an invalid idempotency key or a zero timeout, before anything is sent | `Provider` (`HTTP 400: ...` or `HTTP 422: ...`) |
+| `IdempotencyInFlight` | Unreleased. 409 on a chat, messages or responses call sent with an idempotency key | not applicable |
+| `BatchNotComplete` | 409 from a batch-results lookup, or from `chat`, `message` or `response` without a key | same |
+| `Provider` | 402 and `insufficient_funds` or `pricing_required` ("Insufficient funds"), 5xx, a gateway 504 ("Gateway timeout"), and any other status | same |
+| `Streaming` | An error event in a stream, or a stream cut short (Chat, Responses and Messages) | Chat streams only; see [Streaming](#streaming) |
+| `Unsupported` | A provider without moderation support | same |
+| `Timeout` | Unreleased. An SDK limit set with `with_timeouts` expired | not applicable |
+| `Http` | Transport failures, and a redirect (`e.is_redirect()`) | same |
+| `MissingApiKey`, `Serialization` | No token in explicit platform mode; a body that does not decode | same |
+
+On `main`, a recognized gateway code (the `Otari-Error-Code` header, or `code`
+in the body) decides the variant before the status does. 0.74.0 maps by status
+only.
+
+This handling works on 0.74.0 and on `main`:
 
 ```rust
-use otari::{completion, Message, CompletionOptions, Tool, ToolChoice};
-use serde_json::json;
+use otari::{completion, CompletionOptions, Message, OtariError};
 
-let weather_tool = Tool::function("get_weather", "Get the current weather")
-    .parameters(json!({
-        "type": "object",
-        "properties": {
-            "location": {
-                "type": "string",
-                "description": "City name"
-            }
-        },
-        "required": ["location"]
-    }))
-    .build();
-
-let messages = vec![Message::user("What's the weather in Paris?")];
-let options = CompletionOptions::default()
-    .tools(vec![weather_tool])
-    .tool_choice(ToolChoice::auto());
-
-let response = completion("openai:gpt-4o-mini", messages, options).await?;
-
-if let Some(tool_calls) = &response.choices[0].message.tool_calls {
-    for call in tool_calls {
-        println!("Function: {}", call.function.name);
-        println!("Arguments: {}", call.function.arguments);
+let model = std::env::var("OTARI_MODEL").unwrap_or_default();
+match completion(&model, vec![Message::user("Hello!")], CompletionOptions::default()).await {
+    Ok(response) => println!("{}", response.content().unwrap_or_default()),
+    Err(OtariError::Authentication { message, .. }) => {
+        eprintln!("Check OTARI_AI_TOKEN, or OTARI_API_KEY and OTARI_API_BASE: {message}");
     }
+    Err(OtariError::RateLimit { message, .. }) => eprintln!("Rate limited, retry later: {message}"),
+    Err(e @ OtariError::ModelNotFound { .. }) => {
+        eprintln!("{e}. Pick a model from the Models page or list_models.");
+    }
+    Err(e) => eprintln!("Error: {e}"),
 }
 ```
 
-### Extended thinking
-
-For models that support extended thinking (reasoning):
+> **Unreleased.** On `main`, the typed variants carry a `GatewayErrorDetails`
+> (status, code, message, `Otari-Request-ID`, `Retry-After`,
+> `Otari-Budget-Scope`), and `status()`, `gateway_code()` and `request_id()`
+> read them from any error (`None` for the older variants):
 
 ```rust
-use otari::{completion, Message, CompletionOptions, ReasoningEffort};
+use otari::{completion, CompletionOptions, Message, OtariError};
 
-let messages = vec![Message::user("Solve this step by step: What is 15% of 240?")];
-
-let options = CompletionOptions::default()
-    .reasoning_effort(ReasoningEffort::Medium)
-    .max_tokens(16000);
-
-let response = completion(
-    "anthropic:claude-3-5-sonnet",
-    messages,
-    options,
-).await?;
-
-// Access reasoning content
-if let Some(reasoning) = &response.choices[0].message.reasoning {
-    println!("Thinking: {}", reasoning.content);
+let model = std::env::var("OTARI_MODEL").unwrap_or_default();
+match completion(&model, vec![Message::user("Hello!")], CompletionOptions::default()).await {
+    Ok(response) => println!("{}", response.content().unwrap_or_default()),
+    Err(OtariError::BudgetExceeded(details)) => eprintln!(
+        "Budget exceeded ({:?}), retry after {:?} s",
+        details.budget_scope,
+        details.retry_after_secs()
+    ),
+    Err(OtariError::PermissionDenied(details)) => {
+        eprintln!("Refused by policy ({:?}): {}", details.code, details.message);
+    }
+    Err(OtariError::ProviderSetup(details)) => {
+        eprintln!("The gateway needs setup, do not retry: {}", details.message);
+    }
+    Err(e) => eprintln!(
+        "Error: {e} (status {:?}, code {:?}, request ID {:?})",
+        e.status(),
+        e.gateway_code(),
+        e.request_id()
+    ),
 }
-println!("Answer: {}", response.content().unwrap_or_default());
 ```
 
-### Switching models
+Calls made with an idempotency key (Unreleased) map as follows; see
+[Retrying safely](#retrying-safely):
 
-Change the model string to route to different upstream providers through the gateway:
+| Response or failure | Variant |
+|---|---|
+| 409 on a keyed chat, messages or responses call | `OtariError::IdempotencyInFlight`, with `retry_after_secs()` (the gateway sends `5`) |
+| 409 without a key | unchanged (`BatchNotComplete` for `chat`, `message` and `response`; `Provider` for `completion`) |
+| 422 for a key reused with a different request | `OtariError::InvalidRequest`, unchanged |
+| Connection lost before the answer arrived | `OtariError::Http`: outcome unknown |
+| An SDK timeout expired | `OtariError::Timeout`: outcome unknown |
 
-```rust
-// OpenAI via gateway
-let response = completion(
-    "openai:gpt-4o", messages.clone(), options.clone()
-).await?;
+The SDK never follows a redirect, because the request carries credentials and a
+redirect may name another host. A redirect from the gateway fails with
+`OtariError::Http(e)` where `e.is_redirect()` is true; set the base URL to the
+address the gateway answers on.
 
-// Anthropic via gateway
-let response = completion(
-    "anthropic:claude-3-5-sonnet", messages, options
-).await?;
-```
+## Otari documentation and other SDKs
+
+- [Otari docs](https://github.com/mozilla-ai/otari/blob/main/docs/index.md): the gateway, the platform and its concepts
+- [Hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/quickstart.md) and [self-hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/self-hosted-quickstart.md)
+- [API reference](https://github.com/mozilla-ai/otari/blob/main/docs/api-reference.md): base URLs, authentication and error codes
+- [Models](https://github.com/mozilla-ai/otari/blob/main/docs/models.md) and [model providers](https://github.com/mozilla-ai/otari/blob/main/docs/model-providers.md)
+- [Python SDK](https://github.com/mozilla-ai/otari-sdk-python), [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts) and [Go SDK](https://github.com/mozilla-ai/otari-sdk-go)
+- [API documentation for this crate](https://docs.rs/otari) on docs.rs
 
 ## Development
 
@@ -757,26 +910,19 @@ let response = completion(
 cargo build --all-features
 
 # Run all checks
-cargo fmt --check && cargo clippy --all-features -- -D warnings
+cargo fmt --all -- --check && cargo clippy --all-features --all-targets -- -D warnings
 
 # Run tests
 cargo test --all-features
 
-# Run the gateway example
+# Run the example against a gateway (reads OTARI_* from the environment)
 cargo run --example gateway_completion
 
 # Build docs
 cargo doc --all-features --no-deps --open
 ```
 
-## Documentation
-
-- **[Full Documentation](https://mozilla-ai.github.io/otari/)** - Complete guides and API reference
-- **[Gateway Documentation](https://mozilla-ai.github.io/otari/gateway/overview/)** - Gateway setup and deployment
-- **[Python SDK](https://github.com/mozilla-ai/otari-sdk-python)** - The Python SDK
-- **[TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts)** - The TypeScript SDK for Node.js applications
-- **[Go SDK](https://github.com/mozilla-ai/otari-sdk-go)** - The Go SDK
-- **[Otari Platform (Beta)](https://otari.ai/)** - Hosted control plane for key management, usage tracking, and cost visibility
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full test matrix.
 
 ## Contributing
 
@@ -784,4 +930,4 @@ We welcome contributions from developers of all skill levels! Please see our [Co
 
 ## License
 
-This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the Apache License 2.0. See the [LICENSE](LICENSE) file for details.
