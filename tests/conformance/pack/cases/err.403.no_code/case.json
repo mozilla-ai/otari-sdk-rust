@@ -1,0 +1,50 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "p0a_errors",
+  "expect": {
+    "error": {
+      "budget_scope": null,
+      "code": null,
+      "kind": "authentication",
+      "request_id": "req_conf_err_403_no_code_{{call}}",
+      "retry_after_s": null,
+      "status": 403
+    },
+    "outcome": "http_error",
+    "request_id": "req_conf_err_403_no_code_{{call}}"
+  },
+  "id": "err.403.no_code",
+  "notes": "Legacy shape: 403 with no code stays authentication (compat).",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json",
+      "Otari-Request-ID": "req_conf_err_403_no_code_{{call}}"
+    },
+    "status": 403
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}

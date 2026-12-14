@@ -1,0 +1,133 @@
+{
+  "kinds": {
+    "api_error": {
+      "codes": [],
+      "note": "Any other 5xx or unknown.",
+      "statuses": []
+    },
+    "authentication": {
+      "codes": [],
+      "note": "401; also 403 with no or unknown code (compat).",
+      "statuses": [
+        401,
+        403
+      ]
+    },
+    "budget_exceeded": {
+      "codes": [
+        "budget_exceeded"
+      ],
+      "note": "Subtype of permission_denied; carries budget_scope and retry_after.",
+      "parent": "permission_denied",
+      "statuses": []
+    },
+    "cancelled": {
+      "codes": [],
+      "note": "Caller cancelled; never reported as ok or stream_error.",
+      "statuses": []
+    },
+    "context_length": {
+      "codes": [
+        "context_length_exceeded"
+      ],
+      "note": "Only where the SDK has the type; else invalid_request is accepted.",
+      "statuses": []
+    },
+    "insufficient_funds": {
+      "codes": [
+        "insufficient_funds",
+        "pricing_required"
+      ],
+      "note": "",
+      "statuses": [
+        402
+      ]
+    },
+    "invalid_request": {
+      "codes": [],
+      "note": "Status fallback.",
+      "statuses": [
+        400,
+        422
+      ]
+    },
+    "model_not_found": {
+      "codes": [
+        "invalid_model",
+        "model_not_found"
+      ],
+      "note": "",
+      "statuses": [
+        404
+      ]
+    },
+    "permission_denied": {
+      "codes": [
+        "country_not_supported",
+        "end_user_budget_not_allowed",
+        "end_user_limit_reached",
+        "guardrail_violation",
+        "model_not_allowed",
+        "model_not_serving",
+        "private_inference_not_allowed",
+        "user_blocked",
+        "user_mismatch",
+        "web_access_disabled"
+      ],
+      "note": "Coded 403 refusals. Never authentication.",
+      "statuses": []
+    },
+    "provider_error": {
+      "codes": [],
+      "note": "Status fallback.",
+      "statuses": [
+        502
+      ]
+    },
+    "provider_setup": {
+      "codes": [
+        "guardrail_not_configured",
+        "provider_credential_rejected",
+        "provider_not_configured"
+      ],
+      "note": "Operator action; not retryable. Never authentication.",
+      "statuses": [
+        424
+      ]
+    },
+    "rate_limit": {
+      "codes": [
+        "rate_limited",
+        "upstream_rate_limited"
+      ],
+      "note": "retry_after from Retry-After.",
+      "statuses": [
+        429
+      ]
+    },
+    "stream_error": {
+      "codes": [],
+      "note": "Error frame on an open stream; carries code (may be null), message, provider_failure.provider, request_id.",
+      "statuses": []
+    },
+    "stream_truncated": {
+      "codes": [],
+      "note": "EOF with no protocol terminal; SDK-side.",
+      "statuses": []
+    },
+    "timeout": {
+      "codes": [],
+      "note": "Also client deadline.",
+      "statuses": [
+        408,
+        504
+      ]
+    }
+  },
+  "rules": [
+    "code = valid(Otari-Error-Code header) or valid(body.code) or valid(body.detail.code); valid = ^[a-z][a-z0-9_]{0,63}$ after trim; header wins",
+    "request_id = Otari-Request-ID header if printable non-whitespace ASCII <= 128 chars, else null; never fabricated",
+    "kind = known code table first, then status table; unknown code keeps the code string and falls back by status"
+  ],
+  "source": "Item 1 (P0-A) code-first errors spec and item 2 (P0-B) streaming terminal rules, 2026-12-14; gateway mozilla-ai/otari 5984c344d"
+}

@@ -1,0 +1,55 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "cancel": {
+      "deadline_ms": 300,
+      "within_ms": 1500
+    },
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": true
+  },
+  "contract": "cancellation",
+  "expect": {
+    "also_acceptable": [
+      {
+        "outcome": "timeout",
+        "reason": "deadline idioms surface as timeout"
+      }
+    ],
+    "client_returns_within_ms": 1500,
+    "outcome": "cancelled",
+    "request_id": null,
+    "server_observes_disconnect_within_ms": 2000
+  },
+  "id": "cancel.before_headers",
+  "notes": "Headers withheld 5 s. Client deadline/cancel at 300 ms must return within 1500 ms and close the socket.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model",
+      "stream": true
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.sse",
+    "delay_headers_ms": 5000,
+    "headers": {
+      "Content-Type": "text/event-stream",
+      "Otari-Request-ID": "req_conf_cancel_before_headers_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": true,
+  "tier": "replay"
+}

@@ -1,0 +1,51 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "p0a_errors",
+  "expect": {
+    "error": {
+      "budget_scope": null,
+      "code": "x_future_code",
+      "kind": "authentication",
+      "request_id": "req_conf_err_403_unknown_future_code_{{call}}",
+      "retry_after_s": null,
+      "status": 403
+    },
+    "outcome": "http_error",
+    "request_id": "req_conf_err_403_unknown_future_code_{{call}}"
+  },
+  "id": "err.403.unknown_future_code",
+  "notes": "Unknown code: status fallback, code string preserved, never raises.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json",
+      "Otari-Error-Code": "x_future_code",
+      "Otari-Request-ID": "req_conf_err_403_unknown_future_code_{{call}}"
+    },
+    "status": 403
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}

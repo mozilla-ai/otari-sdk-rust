@@ -1,0 +1,16 @@
+event: response.created
+data: {"type": "response.created", "response": {"id": "conf-1", "object": "response", "created_at": 0, "model": "conf-model", "output": [], "status": "in_progress"}}
+
+: keepalive
+
+event: response.output_text.delta
+data: {"type": "response.output_text.delta", "item_id": "conf-1", "output_index": 0, "content_index": 0, "delta": "Hel"}
+
+event: response.output_text.delta
+data: {"type": "response.output_text.delta", "item_id": "conf-1", "output_index": 0, "content_index": 0, "delta": "lo"}
+
+event: response.completed
+data: {"type": "response.completed", "response": {"id": "conf-1", "object": "response", "created_at": 0, "model": "conf-model", "output": [], "status": "completed", "usage": {"input_tokens": 3, "output_tokens": 2, "total_tokens": 5}}}
+
+data: [DONE]
+

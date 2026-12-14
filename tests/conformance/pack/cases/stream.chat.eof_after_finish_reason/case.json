@@ -1,0 +1,48 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": true
+  },
+  "contract": "p0b_streams",
+  "expect": {
+    "outcome": "ok",
+    "request_id": "req_conf_stream_chat_eof_after_finish_reason_{{call}}",
+    "stream": {
+      "terminal": "eof_after_finish_reason",
+      "text": "Hello",
+      "usage": null
+    }
+  },
+  "id": "stream.chat.eof_after_finish_reason",
+  "notes": "Compatibility allowance: OpenAI-compatible servers that omit [DONE] after a finish_reason are a legitimate end.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model",
+      "stream": true
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.sse",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "text/event-stream",
+      "Otari-Request-ID": "req_conf_stream_chat_eof_after_finish_reason_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": true,
+  "tier": "replay"
+}

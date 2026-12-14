@@ -1,0 +1,50 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "p0a_errors",
+  "expect": {
+    "error": {
+      "budget_scope": null,
+      "code": "budget_exceeded",
+      "kind": "budget_exceeded",
+      "request_id": "req_conf_err_403_budget_exceeded_body_only_{{call}}",
+      "retry_after_s": null,
+      "status": 403
+    },
+    "outcome": "http_error",
+    "request_id": "req_conf_err_403_budget_exceeded_body_only_{{call}}"
+  },
+  "id": "err.403.budget_exceeded.body_only",
+  "notes": "Proxy stripped Otari-Error-Code; body code is enough.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json",
+      "Otari-Request-ID": "req_conf_err_403_budget_exceeded_body_only_{{call}}"
+    },
+    "status": 403
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}

@@ -1,0 +1,50 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": true
+  },
+  "contract": "p0b_streams",
+  "expect": {
+    "error": {
+      "kind": "stream_truncated",
+      "request_id": "req_conf_stream_chat_eof_no_done_{{call}}"
+    },
+    "outcome": "stream_truncated",
+    "request_id": "req_conf_stream_chat_eof_no_done_{{call}}",
+    "stream": {
+      "text": "Hel"
+    }
+  },
+  "id": "stream.chat.eof_no_done",
+  "notes": "Clean HTTP EOF with no terminal: truncated, never silent success.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model",
+      "stream": true
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.sse",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "text/event-stream",
+      "Otari-Request-ID": "req_conf_stream_chat_eof_no_done_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": true,
+  "tier": "replay"
+}

@@ -1,0 +1,57 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "p0a_errors",
+  "expect": {
+    "also_acceptable": [
+      {
+        "error.kind": "invalid_request",
+        "reason": "SDK has no context-length type (item 1 table)"
+      }
+    ],
+    "error": {
+      "budget_scope": null,
+      "code": "context_length_exceeded",
+      "kind": "context_length",
+      "request_id": "req_conf_err_400_context_length_exceeded_{{call}}",
+      "retry_after_s": null,
+      "status": 400
+    },
+    "outcome": "http_error",
+    "request_id": "req_conf_err_400_context_length_exceeded_{{call}}"
+  },
+  "id": "err.400.context_length_exceeded",
+  "notes": "SDKs without a context-length type fall back to invalid_request (allowed).",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json",
+      "Otari-Error-Code": "context_length_exceeded",
+      "Otari-Request-ID": "req_conf_err_400_context_length_exceeded_{{call}}"
+    },
+    "status": 400
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}

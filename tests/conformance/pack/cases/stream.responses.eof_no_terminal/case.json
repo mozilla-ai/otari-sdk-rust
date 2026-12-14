@@ -1,0 +1,49 @@
+{
+  "call": {
+    "api": "responses",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": true
+  },
+  "contract": "p0b_streams",
+  "expect": {
+    "error": {
+      "kind": "stream_truncated",
+      "request_id": "req_conf_stream_responses_eof_no_terminal_{{call}}"
+    },
+    "outcome": "stream_truncated",
+    "request_id": "req_conf_stream_responses_eof_no_terminal_{{call}}",
+    "stream": {
+      "text": "Hel"
+    }
+  },
+  "id": "stream.responses.eof_no_terminal",
+  "protocol": "responses",
+  "request": {
+    "body_match": {
+      "model": "conf-model",
+      "stream": true
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/responses$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.sse",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "text/event-stream",
+      "Otari-Request-ID": "req_conf_stream_responses_eof_no_terminal_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": true,
+  "tier": "replay"
+}

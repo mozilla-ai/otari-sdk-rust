@@ -1,0 +1,6 @@
+data: {"id": "conf-1", "object": "chat.completion.chunk", "created": 0, "model": "conf-model", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hel"}, "finish_reason": null}]}
+
+data: {"error": {"message": "The provider failed mid-stream", "type": "server_error", "code": "provider_error", "provider_failure": {"provider": "openai", "status": 502, "tag": "upstream_error", "retryable": true}}}
+
+data: [DONE]
+

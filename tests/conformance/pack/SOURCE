@@ -1,0 +1,4 @@
+canonical_repo=mozilla-ai/otari-sdk-python
+canonical_commit=b0d7c3b783b6423ec0b565239679346a66df27d5
+manifest_sha256=daecaf55fae4a7717df20cd6a3cb45ece68a4bd809c9e0abd7f897b2f9073164
+fixtures_version=1

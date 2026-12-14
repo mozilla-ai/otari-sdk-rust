@@ -1,0 +1,50 @@
+{
+  "call": {
+    "api": "messages",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": true
+  },
+  "contract": "p0b_streams",
+  "expect": {
+    "outcome": "ok",
+    "request_id": "req_conf_stream_messages_ok_{{call}}",
+    "stream": {
+      "terminal": "message_stop",
+      "text": "Hello",
+      "usage": {
+        "output_tokens": 2
+      }
+    }
+  },
+  "id": "stream.messages.ok",
+  "notes": "Ends at message_stop with no [DONE]; ping events and comments ignored.",
+  "protocol": "messages",
+  "request": {
+    "body_match": {
+      "model": "conf-model",
+      "stream": true
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/messages$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.sse",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "text/event-stream",
+      "Otari-Request-ID": "req_conf_stream_messages_ok_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": true,
+  "tier": "replay"
+}

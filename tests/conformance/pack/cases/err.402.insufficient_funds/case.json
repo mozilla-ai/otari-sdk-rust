@@ -1,0 +1,52 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "p0a_errors",
+  "expect": {
+    "error": {
+      "budget_scope": null,
+      "code": "insufficient_funds",
+      "kind": "insufficient_funds",
+      "request_id": "req_conf_err_402_insufficient_funds_{{call}}",
+      "retry_after_s": null,
+      "status": 402
+    },
+    "outcome": "http_error",
+    "request_id": "req_conf_err_402_insufficient_funds_{{call}}"
+  },
+  "id": "err.402.insufficient_funds",
+  "notes": "Hosted-only status; synthetic.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json",
+      "Otari-Billing-Url": "https://billing.invalid/conf",
+      "Otari-Error-Code": "insufficient_funds",
+      "Otari-Request-ID": "req_conf_err_402_insufficient_funds_{{call}}"
+    },
+    "status": 402
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}

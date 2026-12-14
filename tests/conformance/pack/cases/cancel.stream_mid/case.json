@@ -1,0 +1,49 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "cancel": {
+      "after_events": 1,
+      "within_ms": 2000
+    },
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": true
+  },
+  "contract": "cancellation",
+  "expect": {
+    "client_returns_within_ms": 2000,
+    "outcome": "cancelled",
+    "request_id": "req_conf_cancel_stream_mid_{{call}}",
+    "server_observes_disconnect_within_ms": 2000
+  },
+  "id": "cancel.stream_mid",
+  "notes": "One delta, then keepalives every 50 ms for 10 s. Cancel after the first delta with the SDK idiom; then GET /__control/observed/cancel.stream_mid@<run>?wait_ms=2000 must report disconnected:true. Outcome must be cancelled (not ok, not stream_error).",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model",
+      "stream": true
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "keepalive:50x200",
+    "body_file": "body.sse",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "text/event-stream",
+      "Otari-Request-ID": "req_conf_cancel_stream_mid_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": true,
+  "tier": "replay"
+}
