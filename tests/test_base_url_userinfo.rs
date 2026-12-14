@@ -151,3 +151,39 @@ fn undecodable_userinfo_is_redacted_in_debug() {
     let rendered = format!("{:?}", Config::new("k").with_api_base(undecodable_base()));
     assert_hidden(&rendered, "Config Debug");
 }
+
+/// A base URL with userinfo but no scheme. reqwest parses it as an opaque URL
+/// with no host and empty username/password fields, so the credential stays in
+/// the URL string and the request fails before any connection is made.
+fn schemeless_base() -> String {
+    format!("dummyuser:{SECRET}@127.0.0.1:9")
+}
+
+#[tokio::test]
+async fn request_errors_redact_schemeless_userinfo() {
+    let client =
+        Otari::from_config(Config::new("k").with_api_base(schemeless_base())).expect("client");
+
+    // Generated-core path.
+    let error = client
+        .list_models(None)
+        .await
+        .expect_err("invalid base URL");
+    assert_hidden(&error.to_string(), "list_models error Display");
+    assert_hidden(&format!("{error:?}"), "list_models error Debug");
+
+    // Hand-written path.
+    let params = otari::CompletionParams::new("m", vec![otari::Message::user("hi")]);
+    let error = client
+        .completion(params)
+        .await
+        .expect_err("invalid base URL");
+    assert_hidden(&error.to_string(), "completion error Display");
+    assert_hidden(&format!("{error:?}"), "completion error Debug");
+}
+
+#[test]
+fn schemeless_userinfo_is_redacted_in_debug() {
+    let rendered = format!("{:?}", Config::new("k").with_api_base(schemeless_base()));
+    assert_hidden(&rendered, "Config Debug");
+}

@@ -1555,6 +1555,14 @@ mod env_tests {
             assert!(!gw.is_platform_mode());
             assert!(gw.headers.get(AUTHORIZATION).is_none());
 
+            std::env::remove_var(OTARI_AI_TOKEN_ENV);
+            std::env::set_var(OTARI_API_KEY_ENV, " \t");
+            // A whitespace-only key is no credential, so no blank `Otari-Key`
+            // header is sent.
+            let gw = Otari::from_config(Config::default().with_api_base("http://explicit:9000"))
+                .unwrap();
+            assert!(gw.headers.get(OTARI_HEADER_NAME).is_none());
+
             std::env::remove_var(OTARI_API_KEY_ENV);
             std::env::set_var(OTARI_AI_TOKEN_ENV, "tk_hosted");
             let gw = Otari::from_config(Config::default()).unwrap();
