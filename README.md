@@ -714,17 +714,17 @@ let (completion, metadata) = loop {
     };
     let backoff = Duration::from_secs(1 << attempt); // 2 s, then 4 s
     let wait = match &error {
-        // The first request with this key is still running: back off, and wait
-        // at least as long as the gateway's Retry-After.
+        // The first request with this key is still running. The gateway's
+        // Retry-After is the minimum; add the growing backoff on top of it.
         OtariError::IdempotencyInFlight(details) => {
-            backoff.max(Duration::from_secs(details.retry_after_secs().unwrap_or(0)))
+            Duration::from_secs(details.retry_after_secs().unwrap_or(0)) + backoff
         }
         // Outcome unknown: the gateway may have run it. Retry with the same key.
         OtariError::Http(_) | OtariError::Timeout { .. } => backoff,
         _ => return Err(error),
-    }
-    .min(MAX_WAIT);
-    if attempt == MAX_ATTEMPTS || waited + wait > RETRY_BUDGET {
+    };
+    // Give up rather than retry early: never shorten a wait to fit a limit.
+    if attempt == MAX_ATTEMPTS || wait > MAX_WAIT || waited + wait > RETRY_BUDGET {
         return Err(error);
     }
     tokio::time::sleep(wait).await;
@@ -868,8 +868,8 @@ HTTP errors map to these variants:
 | `Streaming` | An error event in a stream, or a stream cut short (Chat, Responses and Messages) | Chat: an error event or a stream cut short. Responses and Messages: only an event that does not decode or a transport failure. See [Streaming](#streaming) |
 | `Unsupported` | A provider without moderation support | same |
 | `Timeout` | Unreleased. An SDK limit set with `with_timeouts` expired | not applicable |
-| `Http` | Transport failures, and a redirect (`e.is_redirect()`) | same |
-| `MissingApiKey`, `Serialization` | No token in explicit platform mode; a body that does not decode | same |
+| `Http` | Transport failures, a redirect (`e.is_redirect()`), and a response body that does not decode on routes read through reqwest, such as `completion` and batches (`e.is_decode()`) | Transport failures and redirects; which routes decode through reqwest may differ |
+| `MissingApiKey`, `Serialization` | No token in explicit platform mode; a body that does not decode where the SDK or generated core parses it with `serde_json` (for example `chat`, `message`, `response`, embeddings, moderation and control-plane calls) | Same variants; which routes use `serde_json` may differ |
 
 On `main` (Unreleased), the SDK classifies a failed response in this order:
 
