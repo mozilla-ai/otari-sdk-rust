@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use super::{
     decode_completion, decode_events, decode_typed, gen_models, models, GatewayStream, Otari,
+    RawStreamKind,
 };
 use crate::error::Result;
 use crate::types::{ChatCompletion, CompletionParams, CompletionStream, RawValueStream};
@@ -71,12 +72,14 @@ impl<'a> WithResponseMetadata<'a> {
 
     /// Call [`Otari::response_stream`] with response metadata.
     pub async fn response_stream(&self, body: Value) -> Result<OtariResponse<RawValueStream>> {
-        self.raw_stream("/responses", body).await
+        self.raw_stream("/responses", body, RawStreamKind::Responses)
+            .await
     }
 
     /// Call [`Otari::message_stream`] with response metadata.
     pub async fn message_stream(&self, body: Value) -> Result<OtariResponse<RawValueStream>> {
-        self.raw_stream("/messages", body).await
+        self.raw_stream("/messages", body, RawStreamKind::Messages)
+            .await
     }
 
     async fn post_typed<R: DeserializeOwned>(
@@ -90,10 +93,15 @@ impl<'a> WithResponseMetadata<'a> {
         Ok(OtariResponse { data, request_id })
     }
 
-    async fn raw_stream(&self, route: &str, body: Value) -> Result<OtariResponse<RawValueStream>> {
+    async fn raw_stream(
+        &self,
+        route: &str,
+        body: Value,
+        kind: RawStreamKind,
+    ) -> Result<OtariResponse<RawValueStream>> {
         let response = self.client.open_raw_stream(route, body).await?;
         let request_id = request_id(&response);
-        let data = models::stream::raw_value_stream(decode_events(response));
+        let data = models::stream::raw_value_stream_for(decode_events(response), kind);
         Ok(OtariResponse { data, request_id })
     }
 }
