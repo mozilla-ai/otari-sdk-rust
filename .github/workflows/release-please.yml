@@ -16,6 +16,11 @@ name: Release
 # trigger other workflows. The App needs contents and pull-requests write access
 # on this repository only. Without the secrets the job falls back to
 # GITHUB_TOKEN, so nothing changes until they are added.
+#
+# With the App token, the job also enables auto-merge (squash) on the open
+# release PR. Once its required checks pass, the PR merges, this workflow runs
+# again on the merge commit, and release-please tags and publishes the release.
+# Without the secrets, release PRs still have to be merged by hand.
 
 on:
   push:
@@ -58,6 +63,33 @@ jobs:
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+
+      # Queue auto-merge on the open release PR, so a release ships as soon as its
+      # required checks pass. Runs only with the App token: a merge done through
+      # GITHUB_TOKEN would not re-trigger this workflow, so release-please would
+      # never tag or publish the release.
+      - name: Enable auto-merge on the release PR
+        if: env.HAS_RELEASE_APP == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pr="$(gh pr list --state open --label 'autorelease: pending' \
+            --json number,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("release-please--"))][0].number // empty')"
+          if [ -z "${pr}" ]; then
+            echo "No open release PR."
+            exit 0
+          fi
+          if [ "$(gh pr view "${pr}" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
+            echo "Auto-merge already enabled on release PR #${pr}."
+            exit 0
+          fi
+          if ! gh pr merge "${pr}" --auto --squash; then
+            echo "::error::Could not enable auto-merge on release PR #${pr}."
+            exit 1
+          fi
+          echo "Auto-merge enabled on release PR #${pr}."
 
   publish:
     name: Publish to crates.io
