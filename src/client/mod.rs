@@ -106,19 +106,26 @@ pub(crate) fn user_agent() -> &'static str {
     USER_AGENT
 }
 
+/// Read a configuration env var. An empty value counts as unset, as it does
+/// in the other Otari SDKs: Compose and CI templates export `VAR=` when the
+/// host has no value, and that must not select an auth mode or a base URL.
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
 /// Read the platform token from env.
 fn platform_token_from_env() -> Option<String> {
-    std::env::var(OTARI_AI_TOKEN_ENV).ok()
+    non_empty_env(OTARI_AI_TOKEN_ENV)
 }
 
 /// Read the API base URL from env.
 fn api_base_from_env() -> Option<String> {
-    std::env::var(OTARI_API_BASE_ENV).ok()
+    non_empty_env(OTARI_API_BASE_ENV)
 }
 
 /// Read the API key from env.
 fn api_key_from_env() -> Option<String> {
-    std::env::var(OTARI_API_KEY_ENV).ok()
+    non_empty_env(OTARI_API_KEY_ENV)
 }
 
 /// Otari gateway client.
@@ -1498,6 +1505,41 @@ mod env_tests {
             let gw = Otari::from_config(config).unwrap();
             assert!(gw.is_platform_mode());
             assert_eq!(gw.api_base(), "http://explicit:9000");
+        });
+    }
+
+    #[test]
+    fn empty_platform_token_env_is_unset() {
+        with_clean_env(|| {
+            // `OTARI_AI_TOKEN: ${OTARI_AI_TOKEN}` in a Compose file exports an
+            // empty value when the host has none. It must not force platform
+            // mode with a blank Bearer token over the configured API key.
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "");
+            std::env::set_var(OTARI_API_KEY_ENV, "env-key");
+            std::env::set_var(OTARI_API_BASE_ENV, "http://env-base:8000");
+            let gw = Otari::from_config(Config::default()).unwrap();
+            assert!(!gw.is_platform_mode());
+            assert!(gw.headers.get(AUTHORIZATION).is_none());
+            assert_eq!(gw.headers.get(OTARI_HEADER_NAME).unwrap(), "Bearer env-key");
+        });
+    }
+
+    #[test]
+    fn empty_platform_token_env_without_other_credentials_errors() {
+        with_clean_env(|| {
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "");
+            assert!(Otari::from_config(Config::default()).is_err());
+        });
+    }
+
+    #[test]
+    fn empty_api_base_env_is_unset() {
+        with_clean_env(|| {
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "tk_hosted");
+            std::env::set_var(OTARI_API_BASE_ENV, "");
+            let gw = Otari::from_config(Config::default()).unwrap();
+            assert!(gw.is_platform_mode());
+            assert_eq!(gw.api_base(), HOSTED_API_BASE);
         });
     }
 
