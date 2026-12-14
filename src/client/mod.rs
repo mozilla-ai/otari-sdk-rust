@@ -7,8 +7,7 @@
 //! # Auth modes
 //!
 //! - **Platform mode**: uses `Authorization: Bearer <token>`. Activated by
-//!   setting `OTARI_AI_TOKEN` (canonical) or `OTARI_PLATFORM_TOKEN` (legacy
-//!   alias) env var, or by passing `platform_token` in `Config::extra`. In
+//!   setting the `OTARI_AI_TOKEN` env var, or by passing `platform_token` in `Config::extra`. In
 //!   platform mode, if no base URL is configured the hosted gateway
 //!   (`https://api.otari.ai`) is used by default.
 //! - **Non-platform mode**: uses the `Otari-Key: Bearer <key>` header.
@@ -16,11 +15,9 @@
 //!
 //! # Environment variables
 //!
-//! Canonical names are read first, then the legacy alias as a fallback:
-//!
-//! - Platform token: `OTARI_AI_TOKEN` (canonical), `OTARI_PLATFORM_TOKEN` (legacy).
-//! - API base URL: `GATEWAY_API_BASE` (canonical), `OTARI_API_BASE` (legacy).
-//! - API key: `GATEWAY_API_KEY` (canonical), `OTARI_API_KEY` (legacy).
+//! - Platform token: `OTARI_AI_TOKEN`.
+//! - API base URL: `OTARI_API_BASE`.
+//! - API key: `OTARI_API_KEY`.
 
 use eventsource_stream::Eventsource;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
@@ -70,17 +67,11 @@ const ATTEMPT_ID_HEADER: &str = "Otari-Attempt-ID";
 
 /// Canonical platform token env var (matches the TS/Python SDKs).
 const OTARI_AI_TOKEN_ENV: &str = "OTARI_AI_TOKEN";
-/// Legacy platform token env var, kept as a back-compatible fallback.
-const OTARI_PLATFORM_TOKEN_ENV: &str = "OTARI_PLATFORM_TOKEN";
 
-/// Canonical API base URL env var.
-const GATEWAY_API_BASE_ENV: &str = "GATEWAY_API_BASE";
-/// Legacy API base URL env var, kept as a back-compatible fallback.
+/// API base URL env var.
 const OTARI_API_BASE_ENV: &str = "OTARI_API_BASE";
 
-/// Canonical API key env var.
-const GATEWAY_API_KEY_ENV: &str = "GATEWAY_API_KEY";
-/// Legacy API key env var, kept as a back-compatible fallback.
+/// API key env var.
 const OTARI_API_KEY_ENV: &str = "OTARI_API_KEY";
 
 /// Default hosted gateway base URL, used in platform mode when no explicit
@@ -102,25 +93,19 @@ pub(crate) fn user_agent() -> &'static str {
     USER_AGENT
 }
 
-/// Read the platform token from env: canonical first, then legacy alias.
+/// Read the platform token from env.
 fn platform_token_from_env() -> Option<String> {
-    std::env::var(OTARI_AI_TOKEN_ENV)
-        .ok()
-        .or_else(|| std::env::var(OTARI_PLATFORM_TOKEN_ENV).ok())
+    std::env::var(OTARI_AI_TOKEN_ENV).ok()
 }
 
-/// Read the API base URL from env: canonical first, then legacy alias.
+/// Read the API base URL from env.
 fn api_base_from_env() -> Option<String> {
-    std::env::var(GATEWAY_API_BASE_ENV)
-        .ok()
-        .or_else(|| std::env::var(OTARI_API_BASE_ENV).ok())
+    std::env::var(OTARI_API_BASE_ENV).ok()
 }
 
-/// Read the API key from env: canonical first, then legacy alias.
+/// Read the API key from env.
 fn api_key_from_env() -> Option<String> {
-    std::env::var(GATEWAY_API_KEY_ENV)
-        .ok()
-        .or_else(|| std::env::var(OTARI_API_KEY_ENV).ok())
+    std::env::var(OTARI_API_KEY_ENV).ok()
 }
 
 /// Otari gateway client.
@@ -179,7 +164,7 @@ impl Otari {
             platform_token_env,
         )?;
 
-        // Base URL: explicit config, then env (canonical then legacy). In
+        // Base URL: explicit config, then env. In
         // platform mode, fall back to the hosted gateway default. In
         // non-platform mode, a base URL is required.
         let api_base = config
@@ -188,8 +173,7 @@ impl Otari {
             .or_else(|| platform_mode.then(|| HOSTED_API_BASE.to_string()))
             .ok_or_else(|| {
                 OtariError::provider_error(format!(
-                    "api_base is required (set via config, {GATEWAY_API_BASE_ENV} env var, \
-                     or {OTARI_API_BASE_ENV} legacy env var)"
+                    "api_base is required (set via config or the {OTARI_API_BASE_ENV} env var)"
                 ))
             })?
             .trim_end_matches('/')
@@ -890,7 +874,7 @@ impl Otari {
 /// Resolve auth mode and build the appropriate HTTP headers.
 ///
 /// 1. Explicit `platform_mode=true` -> platform mode, needs a token
-/// 2. Platform token env set (`OTARI_AI_TOKEN` / `OTARI_PLATFORM_TOKEN`) and
+/// 2. Platform token env set (`OTARI_AI_TOKEN`) and
 ///    no explicit api_key -> auto-detect platform mode
 /// 3. Otherwise -> non-platform mode with optional Otari-Key header
 fn resolve_auth(
@@ -921,7 +905,7 @@ fn resolve_auth(
         return Ok((true, headers));
     }
 
-    // Auto-detect: OTARI_PLATFORM_TOKEN set and no explicit api_key
+    // Auto-detect: OTARI_AI_TOKEN set and no explicit api_key
     if platform_mode.is_none() && api_key.is_none() {
         if let Some(token) = platform_token.or(platform_token_env) {
             let val = format!("Bearer {token}");
@@ -1165,14 +1149,7 @@ mod env_tests {
 
     /// All env vars that can influence client construction. Cleared before
     /// and after each test so cases never leak into one another.
-    const ALL_ENV_VARS: &[&str] = &[
-        OTARI_AI_TOKEN_ENV,
-        OTARI_PLATFORM_TOKEN_ENV,
-        GATEWAY_API_BASE_ENV,
-        OTARI_API_BASE_ENV,
-        GATEWAY_API_KEY_ENV,
-        OTARI_API_KEY_ENV,
-    ];
+    const ALL_ENV_VARS: &[&str] = &[OTARI_AI_TOKEN_ENV, OTARI_API_BASE_ENV, OTARI_API_KEY_ENV];
 
     fn clear_env() {
         for var in ALL_ENV_VARS {
@@ -1230,73 +1207,21 @@ mod env_tests {
     }
 
     #[test]
-    fn otari_ai_token_takes_precedence_over_legacy() {
+    fn otari_api_base_is_read() {
         with_clean_env(|| {
-            std::env::set_var(OTARI_AI_TOKEN_ENV, "tk_canonical");
-            std::env::set_var(OTARI_PLATFORM_TOKEN_ENV, "tk_legacy");
-            // canonical wins
-            assert_eq!(platform_token_from_env().as_deref(), Some("tk_canonical"));
-            let gw = Otari::from_config(Config::default()).unwrap();
-            assert!(gw.is_platform_mode());
-            assert_eq!(gw.api_base(), HOSTED_API_BASE);
-        });
-    }
-
-    #[test]
-    fn legacy_platform_token_still_works() {
-        with_clean_env(|| {
-            std::env::set_var(OTARI_PLATFORM_TOKEN_ENV, "tk_legacy");
-            let gw = Otari::from_config(Config::default()).unwrap();
-            assert!(gw.is_platform_mode());
-            assert_eq!(gw.api_base(), HOSTED_API_BASE);
-        });
-    }
-
-    #[test]
-    fn canonical_gateway_api_base_is_read() {
-        with_clean_env(|| {
-            std::env::set_var(GATEWAY_API_BASE_ENV, "http://canonical:8000");
-            // Non-platform mode, but base resolved from canonical env var.
+            std::env::set_var(OTARI_API_BASE_ENV, "http://env-base:8000");
+            // Non-platform mode, but base resolved from the env var.
             let gw = Otari::from_config(Config::default()).unwrap();
             assert!(!gw.is_platform_mode());
-            assert_eq!(gw.api_base(), "http://canonical:8000");
+            assert_eq!(gw.api_base(), "http://env-base:8000");
         });
     }
 
     #[test]
-    fn canonical_gateway_api_base_takes_precedence_over_legacy() {
+    fn otari_api_key_is_read() {
         with_clean_env(|| {
-            std::env::set_var(GATEWAY_API_BASE_ENV, "http://canonical:8000");
-            std::env::set_var(OTARI_API_BASE_ENV, "http://legacy:8000");
-            assert_eq!(
-                api_base_from_env().as_deref(),
-                Some("http://canonical:8000")
-            );
-        });
-    }
-
-    #[test]
-    fn legacy_otari_api_base_still_works() {
-        with_clean_env(|| {
-            std::env::set_var(OTARI_API_BASE_ENV, "http://legacy:8000");
-            let gw = Otari::from_config(Config::default()).unwrap();
-            assert_eq!(gw.api_base(), "http://legacy:8000");
-        });
-    }
-
-    #[test]
-    fn canonical_gateway_api_key_takes_precedence_over_legacy() {
-        with_clean_env(|| {
-            std::env::set_var(GATEWAY_API_KEY_ENV, "canonical-key");
-            std::env::set_var(OTARI_API_KEY_ENV, "legacy-key");
-            assert_eq!(api_key_from_env().as_deref(), Some("canonical-key"));
-        });
-    }
-
-    #[test]
-    fn legacy_otari_api_key_still_works() {
-        with_clean_env(|| {
-            std::env::set_var(OTARI_API_KEY_ENV, "legacy-key");
+            std::env::set_var(OTARI_API_KEY_ENV, "env-key");
+            assert_eq!(api_key_from_env().as_deref(), Some("env-key"));
             // API key present -> non-platform mode; base from config.
             let config = Config {
                 api_key: None,

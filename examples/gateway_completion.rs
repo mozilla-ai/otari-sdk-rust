@@ -5,7 +5,7 @@
 //! Set environment variables:
 //! ```sh
 //! export OTARI_API_BASE=http://localhost:8000
-//! export OTARI_PLATFORM_TOKEN=tk_your_token_here
+//! export OTARI_AI_TOKEN=tk_your_token_here
 //! ```
 //!
 //! # Run

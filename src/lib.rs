@@ -110,13 +110,10 @@
 //!
 //! ## Environment Variables
 //!
-//! Canonical names are read first, with the legacy alias as a fallback:
-//!
 //! - `OTARI_AI_TOKEN`: platform token for the hosted gateway (enables
-//!   `Authorization: Bearer` platform mode). Legacy alias: `OTARI_PLATFORM_TOKEN`.
-//! - `GATEWAY_API_KEY`: API key for a self-hosted gateway (`Otari-Key` header).
-//!   Legacy alias: `OTARI_API_KEY`.
-//! - `GATEWAY_API_BASE`: Base URL of the gateway. Legacy alias: `OTARI_API_BASE`.
+//!   `Authorization: Bearer` platform mode).
+//! - `OTARI_API_KEY`: API key for a self-hosted gateway (`Otari-Key` header).
+//! - `OTARI_API_BASE`: Base URL of the gateway.
 //!   In platform mode this defaults to `https://api.otari.ai` when unset.
 
 // OpenAPI-generated typed core (every endpoint + control plane), produced by
