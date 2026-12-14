@@ -20,7 +20,7 @@
 //! - API key: `OTARI_API_KEY`.
 
 use eventsource_stream::Eventsource;
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::header::{HeaderMap, HeaderValue, InvalidHeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::redirect::Policy;
 use reqwest::Client;
 
@@ -106,19 +106,38 @@ pub(crate) fn user_agent() -> &'static str {
     USER_AGENT
 }
 
+/// A header value carrying a credential, marked sensitive so that the
+/// `Debug` output of the header map (and of a `reqwest::Client` holding it as
+/// a default header) shows `Sensitive` instead of the value.
+fn credential_header(value: &str) -> std::result::Result<HeaderValue, InvalidHeaderValue> {
+    let mut header = HeaderValue::from_str(value)?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+
+/// Read a configuration env var. An empty or whitespace-only value counts as
+/// unset, as an empty one does in the other Otari SDKs: Compose and CI
+/// templates export `VAR=` when the host has no value, and that must not
+/// select an auth mode or a base URL. Any other value is kept verbatim.
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+}
+
 /// Read the platform token from env.
 fn platform_token_from_env() -> Option<String> {
-    std::env::var(OTARI_AI_TOKEN_ENV).ok()
+    non_empty_env(OTARI_AI_TOKEN_ENV)
 }
 
 /// Read the API base URL from env.
 fn api_base_from_env() -> Option<String> {
-    std::env::var(OTARI_API_BASE_ENV).ok()
+    non_empty_env(OTARI_API_BASE_ENV)
 }
 
 /// Read the API key from env.
 fn api_key_from_env() -> Option<String> {
-    std::env::var(OTARI_API_KEY_ENV).ok()
+    non_empty_env(OTARI_API_KEY_ENV)
 }
 
 /// Otari gateway client.
@@ -227,6 +246,7 @@ impl Otari {
             })?
             .trim_end_matches('/')
             .to_string();
+        validate_api_base(&api_base)?;
 
         let client = build_client(headers.clone(), None)?;
 
@@ -321,7 +341,7 @@ impl Otari {
         // client rather than relying on `bearer_access_token`.
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        if let Ok(val) = HeaderValue::from_str(&format!("Bearer {}", admin_key.into())) {
+        if let Ok(val) = credential_header(&format!("Bearer {}", admin_key.into())) {
             headers.insert(AUTHORIZATION, val);
         }
         // The generated functions take no per-request options, so the limits
@@ -1123,6 +1143,26 @@ fn decode_events(response: reqwest::Response, idle: &IdleWatch) -> models::strea
     Box::pin(idle.body(response.bytes_stream()).eventsource())
 }
 
+/// Reject base URLs whose shape could carry a credential outside the userinfo
+/// that reqwest handles: a query string or fragment, or an `@` in a value that
+/// is not an absolute URL with a host (for example `user:password@host` with
+/// no scheme). Well-formed bases, including path prefixes and an `@` inside a
+/// path, are accepted. The error message is fixed and never repeats the value,
+/// since it may hold a secret.
+fn validate_api_base(api_base: &str) -> Result<()> {
+    if api_base.contains(['?', '#']) {
+        return Err(OtariError::invalid_request(
+            "api_base must not contain a query string or fragment",
+        ));
+    }
+    if api_base.contains('@') && !reqwest::Url::parse(api_base).is_ok_and(|url| url.has_host()) {
+        return Err(OtariError::invalid_request(
+            "api_base contains an '@' but is not an absolute URL with a host",
+        ));
+    }
+    Ok(())
+}
+
 /// Resolve auth mode and build the appropriate HTTP headers.
 ///
 /// 1. Explicit `platform_mode=true` -> platform mode, needs a token
@@ -1151,7 +1191,7 @@ fn resolve_auth(
         let val = format!("Bearer {token}");
         headers.insert(
             AUTHORIZATION,
-            HeaderValue::from_str(&val)
+            credential_header(&val)
                 .map_err(|e| OtariError::provider_error(format!("Invalid platform token: {e}")))?,
         );
         return Ok((true, headers));
@@ -1163,7 +1203,7 @@ fn resolve_auth(
             let val = format!("Bearer {token}");
             headers.insert(
                 AUTHORIZATION,
-                HeaderValue::from_str(&val).map_err(|e| {
+                credential_header(&val).map_err(|e| {
                     OtariError::provider_error(format!("Invalid platform token: {e}"))
                 })?,
             );
@@ -1178,7 +1218,7 @@ fn resolve_auth(
         let val = format!("Bearer {key}");
         headers.insert(
             OTARI_HEADER_NAME,
-            HeaderValue::from_str(&val)
+            credential_header(&val)
                 .map_err(|e| OtariError::provider_error(format!("Invalid API key: {e}")))?,
         );
     }
@@ -1498,6 +1538,75 @@ mod env_tests {
             let gw = Otari::from_config(config).unwrap();
             assert!(gw.is_platform_mode());
             assert_eq!(gw.api_base(), "http://explicit:9000");
+        });
+    }
+
+    #[test]
+    fn empty_platform_token_env_is_unset() {
+        with_clean_env(|| {
+            // `OTARI_AI_TOKEN: ${OTARI_AI_TOKEN}` in a Compose file exports an
+            // empty value when the host has none. It must not force platform
+            // mode with a blank Bearer token over the configured API key.
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "");
+            std::env::set_var(OTARI_API_KEY_ENV, "env-key");
+            std::env::set_var(OTARI_API_BASE_ENV, "http://env-base:8000");
+            let gw = Otari::from_config(Config::default()).unwrap();
+            assert!(!gw.is_platform_mode());
+            assert!(gw.headers.get(AUTHORIZATION).is_none());
+            assert_eq!(gw.headers.get(OTARI_HEADER_NAME).unwrap(), "Bearer env-key");
+        });
+    }
+
+    #[test]
+    fn empty_platform_token_env_without_other_credentials_errors() {
+        with_clean_env(|| {
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "");
+            assert!(Otari::from_config(Config::default()).is_err());
+        });
+    }
+
+    #[test]
+    fn whitespace_only_env_values_are_unset() {
+        with_clean_env(|| {
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "  ");
+            std::env::set_var(OTARI_API_KEY_ENV, "env-key");
+            std::env::set_var(OTARI_API_BASE_ENV, "\t\n");
+            let gw = Otari::from_config(Config::default().with_api_base("http://explicit:9000"))
+                .unwrap();
+            assert!(!gw.is_platform_mode());
+            assert!(gw.headers.get(AUTHORIZATION).is_none());
+
+            std::env::remove_var(OTARI_AI_TOKEN_ENV);
+            std::env::set_var(OTARI_API_KEY_ENV, " \t");
+            // A whitespace-only key is no credential, so no blank `Otari-Key`
+            // header is sent.
+            let gw = Otari::from_config(Config::default().with_api_base("http://explicit:9000"))
+                .unwrap();
+            assert!(gw.headers.get(OTARI_HEADER_NAME).is_none());
+
+            std::env::remove_var(OTARI_API_KEY_ENV);
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "tk_hosted");
+            let gw = Otari::from_config(Config::default()).unwrap();
+            assert_eq!(gw.api_base(), HOSTED_API_BASE);
+        });
+    }
+
+    #[test]
+    fn env_values_with_spaces_are_kept_verbatim() {
+        with_clean_env(|| {
+            std::env::set_var(OTARI_API_KEY_ENV, " env-key ");
+            assert_eq!(api_key_from_env().as_deref(), Some(" env-key "));
+        });
+    }
+
+    #[test]
+    fn empty_api_base_env_is_unset() {
+        with_clean_env(|| {
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "tk_hosted");
+            std::env::set_var(OTARI_API_BASE_ENV, "");
+            let gw = Otari::from_config(Config::default()).unwrap();
+            assert!(gw.is_platform_mode());
+            assert_eq!(gw.api_base(), HOSTED_API_BASE);
         });
     }
 

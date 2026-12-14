@@ -73,6 +73,11 @@ impl ControlPlane {
 
     /// The underlying generated configuration (escape hatch): pass it to the
     /// generated functions under [`apis`] for the full generated surface.
+    ///
+    /// Do not log it. Its `Debug` impl is generated and prints every field,
+    /// including `base_path` verbatim (with any userinfo in the base URL) and
+    /// the generated auth fields. The admin key the SDK sets is a sensitive
+    /// header on the `reqwest::Client` and prints as `Sensitive`.
     pub fn config(&self) -> &Configuration {
         &self.config
     }
