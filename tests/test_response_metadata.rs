@@ -458,7 +458,7 @@ async fn chat_stream_yields_the_usage_only_chunk_and_reports_its_cost() {
     assert_eq!(stream.cost(), InlineCost::NotReported);
 
     let usage_chunk = stream.next().await.unwrap().unwrap();
-    assert!(usage_chunk.choices.is_empty());
+    assert_eq!(usage_chunk.choices.len(), 0);
     assert_eq!(usage_chunk.usage.as_ref().unwrap().total_tokens, 5);
     assert_cost(&stream.cost(), "0.012400", "deployment", Some("0.000000"));
 
