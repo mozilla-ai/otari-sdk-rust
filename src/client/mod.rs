@@ -44,7 +44,10 @@ use crate::_client::models as gen_models;
 pub mod models;
 mod response_metadata;
 
-pub use response_metadata::{OtariResponse, WithResponseMetadata};
+pub use response_metadata::{
+    InlineCost, OtariResponse, ResponseMetadata, StreamWithMetadata, WithDiagnostics,
+    WithResponseMetadata,
+};
 
 use models::request::GatewayRequest;
 use models::response::GatewayResponse;
@@ -269,6 +272,12 @@ impl Otari {
     /// Opt in to the gateway's request ID on successful inference responses.
     pub fn with_response_metadata(&self) -> WithResponseMetadata<'_> {
         WithResponseMetadata::new(self)
+    }
+
+    /// Opt in to per-call diagnostics on successful inference responses: the
+    /// request ID, the served-by headers, and the cost reported inline.
+    pub const fn with_diagnostics(&self) -> WithDiagnostics<'_> {
+        WithDiagnostics::new(self)
     }
 
     /// Create a chat completion.

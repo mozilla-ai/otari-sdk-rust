@@ -227,6 +227,65 @@ println!("{:?} {}", response.request_id, response.data["id"]);
 For streaming calls, read `request_id` as soon as the method returns and poll
 the stream in `data`. The ID is `None` if the response omits the header.
 
+#### Per-call diagnostics
+
+`with_diagnostics()` returns a `ResponseMetadata` with every successful Chat,
+Messages, and Responses call. It comes only from that call's HTTP response; the
+client keeps no "last response" state, so concurrent calls never share it.
+
+```rust
+use otari::{Config, InlineCost, Otari};
+use serde_json::json;
+
+let client = Otari::from_config(Config::default())?;
+let (response, metadata) = client
+    .with_diagnostics()
+    .response(json!({"model": "openai:gpt-4o-mini", "input": "Hello"}))
+    .await?;
+
+println!("{:?} via {:?}", metadata.request_id(), metadata.provider());
+if let InlineCost::Reported { cost_usd, pricing_source, .. } = metadata.cost() {
+    println!("cost {cost_usd} USD ({pricing_source})");
+}
+```
+
+| Getter | Source | Meaning |
+|---|---|---|
+| `request_id()` | `Otari-Request-ID` | The gateway's request ID. |
+| `provider()` | `Otari-Provider` | The configured provider instance name (`openai`, `azure-eu`), not necessarily the provider type. |
+| `model()` | `Otari-Model` | The model the provider was sent. Omitted for non-ASCII model names, and never inferred from the body. |
+| `attempt_count()` | `Otari-Attempt-Count` | How many candidates the request was sent to. |
+| `fallback()` | `Otari-Fallback` | Whether a fallback candidate served the call. |
+| `deployment_paid()` | `Otari-Deployment-Paid` | Whether the serving deployment is paid. |
+| `duration_ms()` | `Otari-Response-Duration-Ms` | Gateway time in milliseconds; for a stream, the time until it opened. |
+| `cost()` | Body `usage` | `InlineCost::Reported { cost_usd, pricing_source, tool_cost_usd }` or `InlineCost::NotReported`. |
+
+Every header field is an `Option`. A missing or malformed header makes only
+that field `None`, and **absent is not zero**. Cost amounts are the gateway's
+six-decimal USD strings, kept verbatim; `"0.000000"` is a reported zero.
+
+`InlineCost::NotReported` means the gateway did not attach a cost to this
+response. **It is not the same as unpriced**: it also covers a fixed-amount
+estimate, missing provider usage, a stream that errored or was closed early,
+and a gateway that does not report cost inline. To recover the settled cost
+of a request, for example after an error, look it up with
+`GET /api/v1/usage/requests/{request_id}` (the generated
+`control_plane::apis::usage_api::usage_get_request_settlement`). It needs the
+`usage:read` scope, and a 404 means the request has not settled yet, is
+unknown, or is not visible to your key.
+
+Streaming methods return a `StreamWithMetadata`, which yields the same items as
+the plain stream. Its header fields are readable as soon as the method returns.
+Its cost stays `NotReported` until the terminal usage event (the Chat chunk
+with `usage`, Messages `message_delta`, or Responses `response.completed`), so
+read `cost()` or `metadata()` after draining the stream. If the stream yields an
+error (an error event, a transport failure or a truncated body), the cost goes
+back to `NotReported`, and a stream dropped early never reports one.
+
+`with_response_metadata()` and `OtariResponse` are unchanged; `with_diagnostics()`
+is a separate view so that existing code that builds or destructures
+`OtariResponse` keeps compiling.
+
 ### Embeddings
 
 Create embeddings via `client.embedding(...)`, which returns the generated
