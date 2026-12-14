@@ -9,23 +9,29 @@ pub(crate) fn redact(secret: Option<&String>) -> Option<&'static str> {
     secret.is_some().then_some(REDACTED)
 }
 
-/// A base URL as `Debug` shows it: unchanged, except that userinfo
-/// (`user:password@`) becomes `[REDACTED]@`. A value with an `@` that does not
-/// look like `scheme://authority` is redacted whole.
+/// A base URL as `Debug` shows it: unchanged when it parses and carries no
+/// userinfo; with any username or password replaced by `[REDACTED]@`; and
+/// replaced whole by `[REDACTED]` when it does not parse or an `@` remains
+/// outside the userinfo.
 pub(crate) fn redact_url(url: Option<&String>) -> Option<String> {
-    let url = url?;
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return Some(if url.contains('@') {
+    let raw = url?;
+    let Ok(mut parsed) = reqwest::Url::parse(raw) else {
+        return Some(REDACTED.to_string());
+    };
+    if parsed.username().is_empty() && parsed.password().is_none() {
+        return Some(if raw.contains('@') {
             REDACTED.to_string()
         } else {
-            url.clone()
+            raw.clone()
         });
-    };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(authority_end);
-    Some(match authority.rfind('@') {
-        Some(at) => format!("{scheme}://{REDACTED}{}{tail}", &authority[at..]),
-        None => url.clone(),
+    }
+    if parsed.set_username("").is_err() || parsed.set_password(None).is_err() {
+        return Some(REDACTED.to_string());
+    }
+    let shown = parsed.as_str();
+    Some(match shown.split_once("://") {
+        Some((scheme, rest)) if !rest.contains('@') => format!("{scheme}://{REDACTED}@{rest}"),
+        _ => REDACTED.to_string(),
     })
 }
 

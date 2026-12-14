@@ -152,7 +152,7 @@ pub enum OtariError {
     /// `reqwest::Client` passed to the control-plane escape hatch) stays here,
     /// with [`reqwest::Error::is_timeout`] true.
     #[error("HTTP error: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(#[source] reqwest::Error),
 
     /// Timeout - a limit set with [`crate::Otari::with_timeouts`] expired
     /// before the call finished.
@@ -204,6 +204,23 @@ impl GatewayErrorDetails {
     /// still in [`Self::retry_after`].
     pub fn retry_after_secs(&self) -> Option<u64> {
         self.retry_after.as_deref()?.trim().parse().ok()
+    }
+}
+
+impl From<reqwest::Error> for OtariError {
+    /// Wrap a transport error. When the request URL still carries userinfo
+    /// (reqwest normally moves it into a Basic auth header, but not when it
+    /// cannot decode it), the URL is dropped from the error so that its
+    /// `Display` and `Debug` output cannot disclose the credential.
+    fn from(error: reqwest::Error) -> Self {
+        let has_userinfo = error
+            .url()
+            .is_some_and(|url| !url.username().is_empty() || url.password().is_some());
+        Self::Http(if has_userinfo {
+            error.without_url()
+        } else {
+            error
+        })
     }
 }
 

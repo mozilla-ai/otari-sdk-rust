@@ -89,3 +89,65 @@ async fn transport_errors_redact_base_url_userinfo() {
     assert_hidden(&error.to_string(), "completion error Display");
     assert_hidden(&format!("{error:?}"), "completion error Debug");
 }
+
+#[test]
+fn extra_slash_after_scheme_is_redacted() {
+    // reqwest parses `http:///user:pass@host` as user `user` on host `host`.
+    let base = format!("http:///proxy-user:{SECRET}@127.0.0.1:9");
+    let rendered = format!("{:?}", Config::new("k").with_api_base(base));
+    assert_hidden(&rendered, "Config Debug");
+}
+
+#[test]
+fn userinfo_redaction_keeps_the_host() {
+    let rendered = format!("{:?}", Config::new("k").with_api_base(base()));
+    assert!(
+        rendered.contains("[REDACTED]@127.0.0.1:9"),
+        "the host was lost"
+    );
+}
+
+/// A username that is not valid UTF-8 once percent-decoded, which reqwest
+/// cannot move into a Basic auth header, so it may keep it in the URL.
+fn undecodable_base() -> String {
+    format!("http://u%ff:{SECRET}@127.0.0.1:9")
+}
+
+#[tokio::test]
+async fn transport_errors_redact_undecodable_userinfo() {
+    let client =
+        Otari::from_config(Config::new("k").with_api_base(undecodable_base())).expect("client");
+
+    // Generated-core path.
+    let error = client
+        .list_models(None)
+        .await
+        .expect_err("connection refused");
+    assert_hidden(&error.to_string(), "list_models error Display");
+    assert_hidden(&format!("{error:?}"), "list_models error Debug");
+
+    // Hand-written path.
+    let params = otari::CompletionParams::new("m", vec![otari::Message::user("hi")]);
+    let error = client
+        .completion(params)
+        .await
+        .expect_err("connection refused");
+    assert_hidden(&error.to_string(), "completion error Display");
+    assert_hidden(&format!("{error:?}"), "completion error Debug");
+
+    // Streaming path.
+    let params = otari::CompletionParams::new("m", vec![otari::Message::user("hi")]);
+    let error = client
+        .completion_stream(params)
+        .await
+        .err()
+        .expect("connection refused");
+    assert_hidden(&error.to_string(), "completion_stream error Display");
+    assert_hidden(&format!("{error:?}"), "completion_stream error Debug");
+}
+
+#[test]
+fn undecodable_userinfo_is_redacted_in_debug() {
+    let rendered = format!("{:?}", Config::new("k").with_api_base(undecodable_base()));
+    assert_hidden(&rendered, "Config Debug");
+}
