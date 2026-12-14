@@ -1,11 +1,12 @@
 name: Release
 
-# Independent release automation for this SDK (decoupled from the gateway's own
-# releases). release-please watches main: each merged conventional commit
-# accumulates into a release PR that bumps the version in Cargo.toml and updates
-# CHANGELOG.md. Merging that release PR tags the release and creates a GitHub
-# Release, and the publish job below ships it to crates.io in the same run (so
-# no PAT is needed to chain a separate workflow off the release event).
+# Release automation for this SDK. It releases only when Otari releases (see
+# below and release-gate.yml). release-please watches main: each merged
+# conventional commit accumulates into a release PR that bumps the version in
+# Cargo.toml and updates CHANGELOG.md. Merging that release PR tags the release
+# and creates a GitHub Release, and the publish job below ships it to crates.io
+# in the same run (so no PAT is needed to chain a separate workflow off the
+# release event).
 #
 # release-please authenticates as a GitHub App when the optional
 # RELEASE_APP_ID (the App's client ID or numeric App ID) and
@@ -16,10 +17,37 @@ name: Release
 # trigger other workflows. The App needs contents and pull-requests write access
 # on this repository only. Without the secrets the job falls back to
 # GITHUB_TOKEN, so nothing changes until they are added.
+#
+# With the App token, the job also enables auto-merge (squash) on the open
+# release PR. Once its required checks pass, the PR merges, this workflow runs
+# again on the merge commit, and release-please tags and publishes the release.
+# Without the secrets, release PRs still have to be merged by hand.
+#
+# The SDK version follows the Otari release its client core is generated from:
+# Otari vX.Y.Z ships as SDK X.Y.Z. The Otari codegen workflow puts a
+# "Release-As: X.Y.Z" footer on each regeneration commit, which makes
+# release-please propose exactly that version. Auto-merge is only enabled when
+# the release PR's version equals the spec version stamped into the generated
+# core on main and mozilla-ai/otari has published that release, so a release PR
+# built from SDK-only changes waits for the next Otari release instead of taking
+# a version Otari has not released. The "Release gate" required check
+# (release-gate.yml) applies the same rule to manual merges, and the publish job
+# re-checks it before anything reaches the registry.
+#
+# The publish job authenticates to crates.io with OIDC (crates.io trusted
+# publishing), so no registry token is stored here. crates.io verifies the
+# repository and the workflow filename against the trusted publisher configured
+# on the crate, then issues a short-lived token scoped to the single job.
+# Renaming this file breaks publishing until the trusted publisher is updated.
+#
+# Retrying a publish means dispatching this workflow *from the release tag*
+# (e.g. otari-0.4.0), which the Run workflow ref picker offers alongside
+# branches.
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -53,19 +81,131 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
+      # release-please opens a release PR for any releasable commit, so merging an
+      # ordinary feat/fix PR would open one. A release PR is only wanted once an
+      # Otari release's regeneration has landed: the Otari version stamped into
+      # the generated core is newer than the last SDK release (the manifest) and
+      # mozilla-ai/otari has published it. Otherwise release-please runs with PR
+      # creation off, and still tags a release PR that has just been merged.
+      # SDK-only commits merged meanwhile ship with the next Otari release.
+      - name: Check for a new Otari release on main
+        id: otari
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          SPEC_VERSION_FILE: src/_client/spec_version.rs
+        run: |
+          raw() { gh api -H 'Accept: application/vnd.github.raw' "repos/${GH_REPO}/contents/$1?ref=${SHA}"; }
+          released="$(raw .release-please-manifest.json | jq -r '."." // empty')"
+          spec="$(raw "${SPEC_VERSION_FILE}" \
+            | grep -E '^[^/#]*(SPEC_VERSION|SpecVersion|__spec_version__)' | grep -oE '"[^"]*"' | tr -d '"' | head -n1)"
+          open=false
+          if [ -n "${spec}" ] && [ "${spec}" != "${released}" ]; then
+            if draft="$(gh release view "v${spec}" --repo mozilla-ai/otari --json isDraft --jq .isDraft 2>/dev/null)" \
+                && [ "${draft}" = "false" ]; then
+              open=true
+            fi
+          fi
+          echo "Last SDK release ${released:-none}, generated from Otari ${spec:-unknown}: open release PR = ${open}."
+          echo "open_pr=${open}" >> "${GITHUB_OUTPUT}"
+
       - name: Run release-please
         id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          skip-github-pull-request: ${{ steps.otari.outputs.open_pr != 'true' }}
+
+      # Queue auto-merge on the open release PR, so a release ships as soon as its
+      # required checks pass. Runs only with the App token: a merge done through
+      # GITHUB_TOKEN would not re-trigger this workflow, so release-please would
+      # never tag or publish the release.
+      - name: Enable auto-merge on the release PR
+        if: env.HAS_RELEASE_APP == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          # Generated by the Otari codegen workflow; holds the Otari release the
+          # client core was generated from.
+          # The release PR release-please opened or updated in this run, if any.
+          RELEASE_PR: ${{ steps.release.outputs.pr }}
+          SPEC_VERSION_FILE: src/_client/spec_version.rs
+          # The App token is scoped to this repository; reading mozilla-ai/otari
+          # (public) uses the workflow token instead.
+          OTARI_READ_TOKEN: ${{ github.token }}
+        run: |
+          # Listing by label can miss a PR created moments ago, so the PR from
+          # release-please's output comes first and the list is the fallback for
+          # runs that left an existing release PR unchanged.
+          pr="$(jq -r '.number // empty' <<< "${RELEASE_PR}" 2>/dev/null || true)"
+          if [ -z "${pr}" ]; then
+            pr="$(gh pr list --state open --label 'autorelease: pending' \
+              --json number,headRefName \
+              --jq '[.[] | select(.headRefName | startswith("release-please--"))][0].number // empty')"
+          fi
+          if [ -z "${pr}" ]; then echo "No open release PR."; exit 0; fi
+          # release-please titles end with the version, e.g. "chore(main): release otari 0.73.0".
+          title="$(gh pr view "${pr}" --json title --jq .title)"
+          version="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$' <<< "${title}" || true)"
+          spec="$(gh api -H 'Accept: application/vnd.github.raw' "repos/${GH_REPO}/contents/${SPEC_VERSION_FILE}" \
+            | grep -E '^[^/#]*(SPEC_VERSION|SpecVersion|__spec_version__)' | grep -oE '"[^"]*"' | tr -d '"' | head -n1)"
+          queued="$(gh pr view "${pr}" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          if [ -z "${version}" ] || [ "${version}" != "${spec}" ]; then
+            echo "Release PR #${pr} proposes ${version:-an unknown version}, but main is generated from Otari ${spec:-an unknown version}."
+            echo "SDK versions follow Otari releases, so it waits for the next regeneration (or a manual merge)."
+            if [ "${queued}" = "true" ]; then gh pr merge "${pr}" --disable-auto; fi
+            exit 0
+          fi
+          # The spec version only proves a codegen ran for that version; the Otari
+          # release must also be published.
+          if ! draft="$(GH_TOKEN="${OTARI_READ_TOKEN}" gh release view "v${version}" --repo mozilla-ai/otari --json isDraft --jq .isDraft 2>/dev/null)" \
+              || [ "${draft}" != "false" ]; then
+            echo "Release PR #${pr} proposes ${version}, but mozilla-ai/otari has no published release v${version}."
+            if [ "${queued}" = "true" ]; then gh pr merge "${pr}" --disable-auto; fi
+            exit 0
+          fi
+          if [ "${queued}" = "true" ]; then
+            echo "Auto-merge already enabled on release PR #${pr} (${version})."; exit 0; fi
+          if ! gh pr merge "${pr}" --auto --squash; then
+            echo "::error::Could not enable auto-merge on release PR #${pr}."; exit 1; fi
+          echo "Auto-merge enabled on release PR #${pr} (${version})."
 
   publish:
     name: Publish to crates.io
     needs: release-please
-    if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    # On a manual run the release-please job is skipped. A condition without a
+    # status function is implicitly ANDed with success(), which a skipped
+    # dependency fails, so !cancelled() is required for the dispatch path.
+    # A dispatch is restricted to tag refs: a run started on a branch would
+    # publish whatever version that branch carries, which release-please never
+    # cut.
+    if: >-
+      !cancelled()
+      && (needs.release-please.outputs.release_created == 'true'
+          || (github.event_name == 'workflow_dispatch'
+              && startsWith(github.ref, 'refs/tags/')))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Required for OIDC trusted publishing to crates.io.
+      id-token: write
     steps:
+      # Checks out the ref that triggered the run: main's new commit on the push
+      # path, where release-please has already committed the version bump, or the
+      # release tag on a dispatch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Last line of defence: nothing reaches the registry unless this version
+      # is a published Otari release and the generated core matches it. Covers
+      # a release PR merged past the "Release gate" check (an admin bypass) and
+      # a manual dispatch from a tag.
+      - name: Check the release matches an Otari release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/otari-release-gate.sh src/_client/spec_version.rs
 
       # Pinned by SHA, so the toolchain is named explicitly instead of being
       # inferred from the `@stable` ref.
@@ -76,9 +216,15 @@ jobs:
       - name: Run tests
         run: cargo test --all-features
 
+      # Exchanges the job's OIDC token for a short-lived crates.io token, and
+      # revokes it when the job ends.
+      - name: Authenticate to crates.io
+        id: crates-io-auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
       # release-please already committed the version bump to Cargo.toml on main,
       # so publish picks it up with no tag-to-file patching needed.
       - name: Publish to crates.io
         run: cargo publish
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}

@@ -90,19 +90,18 @@ let options = CompletionOptions::with_api_key("your-gateway-key")
     .api_base("http://localhost:8000");
 ```
 
-Or via environment variables (the SDK reads canonical names first, then the
-legacy aliases):
+Or via environment variables:
 
 ```bash
-export GATEWAY_API_KEY="your-gateway-key"   # legacy alias: OTARI_API_KEY
-export GATEWAY_API_BASE="http://localhost:8000"  # legacy alias: OTARI_API_BASE
+export OTARI_API_KEY="your-gateway-key"
+export OTARI_API_BASE="http://localhost:8000"
 ```
 
-| Variable           | Purpose                                  | Legacy alias            |
-|--------------------|------------------------------------------|-------------------------|
-| `OTARI_AI_TOKEN`   | Platform token for the hosted gateway    | `OTARI_PLATFORM_TOKEN`  |
-| `GATEWAY_API_KEY`  | API key for a self-hosted gateway        | `OTARI_API_KEY`         |
-| `GATEWAY_API_BASE` | Gateway base URL                         | `OTARI_API_BASE`        |
+| Variable         | Purpose                                  |
+|------------------|------------------------------------------|
+| `OTARI_AI_TOKEN` | Platform token for the hosted gateway    |
+| `OTARI_API_KEY`  | API key for a self-hosted gateway        |
+| `OTARI_API_BASE` | Gateway base URL                         |
 
 ## Usage
 
