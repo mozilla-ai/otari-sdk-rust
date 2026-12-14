@@ -102,28 +102,29 @@ no credential goes into your source.
    page with **Use this model**. See the
    [hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/quickstart.md).
 
+   `OTARI_API_BASE` overrides the hosted default even in hosted mode, and the
+   SDK sends your key to whatever it names, so the block sets it first:
+
    ```bash
-   export OTARI_AI_TOKEN="otk_..."   # the workspace API key
-   export OTARI_MODEL="..."          # the selector you copied
+   unset OTARI_API_BASE                     # United States: https://api.otari.ai
+   # export OTARI_API_BASE="https://eu.api.otari.ai"   # European Union instead
+   export OTARI_AI_TOKEN="otk_..."          # the workspace API key
+   export OTARI_MODEL="..."                 # the selector you copied
    cargo run
    ```
 
-   The SDK sends the key as `Authorization: Bearer` to `https://api.otari.ai`.
-   `OTARI_API_BASE` overrides that default even in hosted mode, so for an
-   account in the United States unset a stale value
-   (`unset OTARI_API_BASE`) or set it to `https://api.otari.ai`. For an account
-   in the European Union, `export OTARI_API_BASE="https://eu.api.otari.ai"`.
+   The SDK sends the key as `Authorization: Bearer` to that origin.
 
    **Self-hosted**: start a gateway with the
    [self-hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/self-hosted-quickstart.md),
    create a key on its dashboard's **API keys** page, and copy a model from its
    **Models** page (selectors look like `openai:gpt-4o-mini`).
 
-   `OTARI_AI_TOKEN` wins over `OTARI_API_KEY` when both are set, so unset it
-   when you switch to a self-hosted gateway:
+   `OTARI_AI_TOKEN` wins over `OTARI_API_KEY` when both are set, so the block
+   unsets it first:
 
    ```bash
-   unset OTARI_AI_TOKEN
+   unset OTARI_AI_TOKEN                        # otherwise it takes precedence
    export OTARI_API_BASE="http://localhost:8000"
    export OTARI_API_KEY="..."                  # the gateway API key
    export OTARI_MODEL="openai:gpt-4o-mini"
@@ -202,22 +203,23 @@ The free functions (`completion`, `completion_stream`, `rerank`) build a
 client per call. For everything else, build an `Otari` client once with
 `Otari::from_config` and call its methods.
 
-| Endpoint | Rust API | Since |
+| Endpoint | Rust API | Availability |
 |---|---|---|
-| `POST /api/v1/chat/completions` | `completion`, `completion_stream`, `Otari::completion`, `Otari::completion_stream`, `Otari::chat` | 0.74.0 |
-| `POST /api/v1/responses` | `Otari::response`, `Otari::response_stream` | 0.74.0 |
-| `POST /api/v1/messages` | `Otari::message`, `Otari::message_stream`, `Otari::count_tokens` | 0.74.0 |
-| `POST /api/v1/embeddings` | `Otari::embedding` | 0.74.0 |
-| `GET /api/v1/models` | `Otari::list_models` | 0.74.0 |
-| `POST /api/v1/moderations` | `Otari::moderation` | 0.74.0 |
-| `POST /api/v1/rerank` | `rerank`, `Otari::rerank` | 0.74.0 |
-| `POST /api/v1/images/generations` | `Otari::image_generation` | 0.74.0 |
-| `POST /api/v1/audio/speech`, `/audio/transcriptions` | `Otari::speech`, `Otari::transcription` | 0.74.0 |
-| `/api/v1/batches` | `Otari::create_batch`, `retrieve_batch`, `cancel_batch`, `list_batches`, `retrieve_batch_results` | 0.74.0 |
-| Keys, users, budgets, pricing, usage | `Otari::control_plane(master_key)` | 0.74.0, self-hosted only: these routes take the gateway's master key, which a hosted workspace does not have |
+| `POST /api/v1/chat/completions` | `completion`, `completion_stream`, `Otari::completion`, `Otari::completion_stream`, `Otari::chat` | Published |
+| `POST /api/v1/responses` | `Otari::response`, `Otari::response_stream` | Published |
+| `POST /api/v1/messages` | `Otari::message`, `Otari::message_stream`, `Otari::count_tokens` | Published |
+| `POST /api/v1/embeddings` | `Otari::embedding` | Published |
+| `GET /api/v1/models` | `Otari::list_models` | Published |
+| `POST /api/v1/moderations` | `Otari::moderation` | Published |
+| `POST /api/v1/rerank` | `rerank`, `Otari::rerank` | Published |
+| `POST /api/v1/images/generations` | `Otari::image_generation` | Published |
+| `POST /api/v1/audio/speech`, `/audio/transcriptions` | `Otari::speech`, `Otari::transcription` | Published |
+| `/api/v1/batches` | `Otari::create_batch`, `retrieve_batch`, `cancel_batch`, `list_batches`, `retrieve_batch_results` | Published |
+| Keys, users, budgets, pricing, usage | `Otari::control_plane(master_key)` | Published; self-hosted only: these routes take the gateway's master key, which a hosted workspace does not have |
 | Response metadata, diagnostics, idempotency keys, timeouts | see the sections below | Unreleased |
 
-Hosted and self-hosted gateways serve the same inference routes. Whether a
+**Published** means in the latest crates.io release (0.74.0); **Unreleased**
+means on `main` only. Hosted and self-hosted gateways serve the same inference routes. Whether a
 model supports a route depends on its provider; check the **Models** page.
 
 ### Chat completions
@@ -268,17 +270,29 @@ while let Some(chunk) = stream.next().await {
 println!("\nTotal tokens: {:?}", accumulator.usage);
 ```
 
-Dropping the stream closes the connection. A gateway error event, or a body
-that ends before `[DONE]` or a `finish_reason`, ends the stream with one
+Dropping the stream closes its connection to the gateway; see
+[Timeouts and cancellation](#timeouts-and-cancellation) for what that does
+and does not stop. A chat stream ends cleanly on `[DONE]`, or when the body
+ends after a choice reported its `finish_reason`. A gateway error event, or a
+body that ends before either, ends the stream with one
 `OtariError::Streaming` item, and nothing is yielded after it.
 
-> **Unreleased.** On `main`, `response_stream` and `message_stream` follow the
-> same rules: an error event, or a body that ends before `response.completed`
-> or `message_stop`, ends the stream with one `OtariError::Streaming` item, and
-> Messages `ping` events are skipped. In 0.74.0 they yield error events as
-> ordinary items and end silently when the body is cut short. `main` also
-> yields the final usage-only chunk (`choices: []`) of a chat stream, which
-> 0.74.0 drops.
+`response_stream` and `message_stream` yield raw JSON events. In 0.74.0 they
+end on `[DONE]` or at the end of the body: an event that does not decode, or
+a transport failure, yields an `OtariError::Streaming` item, but an `error`
+event arrives as an ordinary item and a body cut short ends silently.
+
+> **Unreleased.** On `main`, the raw streams know their endings:
+>
+> | Stream | Ends cleanly on |
+> |---|---|
+> | `response_stream` | `response.completed`, `response.incomplete` or `response.failed`, or `[DONE]` |
+> | `message_stream` | `message_stop`, or `[DONE]` |
+>
+> An error event, or a body that ends before one of these, ends the stream
+> with one `OtariError::Streaming` item, and nothing is yielded after it.
+> Messages `ping` events are skipped. `main` also yields the final usage-only
+> chunk (`choices: []`) of a chat stream, which 0.74.0 drops.
 
 ### Responses API
 
@@ -632,9 +646,9 @@ if let InlineCost::Reported { cost_usd, pricing_source, .. } = metadata.cost() {
 | `deployment_paid()` | `Otari-Deployment-Paid` | Whether the serving deployment is paid. |
 | `duration_ms()` | `Otari-Response-Duration-Ms` | Gateway time in milliseconds; for a stream, the time until it opened. |
 | `cost()` | Body `usage` | `InlineCost::Reported { cost_usd, pricing_source, tool_cost_usd }` or `InlineCost::NotReported`. |
-| `idempotent_replayed()` | `Otari-Idempotent-Replayed` | `true` when the gateway replayed a stored answer for the call's idempotency key; see [Retrying safely](#retrying-safely). |
+| `idempotent_replayed()` | `Otari-Idempotent-Replayed` | A `bool`: `true` when the gateway replayed a stored answer for the call's idempotency key, `false` when the header is absent or holds anything else; see [Retrying safely](#retrying-safely). |
 
-Every header field is an `Option`. A missing or malformed header makes only
+Every other header field is an `Option`. A missing or malformed header makes only
 that field `None`, and **absent is not zero**. Cost amounts are the gateway's
 six-decimal USD strings, kept verbatim; `"0.000000"` is a reported zero.
 
@@ -645,8 +659,9 @@ and a gateway that does not report cost inline. To recover the settled cost
 of a request, for example after an error, look it up with
 `GET /api/v1/usage/requests/{request_id}` (the generated
 `control_plane::apis::usage_api::usage_get_request_settlement`). It needs the
-`usage:read` scope, and a 404 means the request has not settled yet, is
-unknown, or is not visible to your key.
+`usage:read` scope. An API key can look up only its own requests; the master
+key can look up any. A 404 means the request has not settled yet, is unknown,
+belongs to another key, or wrote no usage row.
 
 Streaming methods return a `StreamWithMetadata`, which yields the same items as
 the plain stream. Its header fields are readable as soon as the method returns.
@@ -675,28 +690,36 @@ use otari::{CompletionParams, Config, Message, Otari, OtariError, RequestOptions
 let client = Otari::from_config(Config::default())?;
 let params = CompletionParams::new("openai:gpt-4o-mini", vec![Message::user("Hello")]);
 
-// Pick the key yourself (a UUIDv4 is a good choice) and keep it for every
-// retry of this request. The SDK never makes one up.
-let key = "6f1c9a52-6a8e-4c39-9a57-0d1f0b0f1f4e";
+// Create one key per logical operation, once, before the first attempt, and
+// reuse it for every retry of that operation. The SDK never makes one up. Use
+// `uuid::Uuid::new_v4().to_string()` (the uuid crate) or an ID your
+// application already has for the operation.
+let order_id = 4217;
+let key = format!("order-{order_id}-summary");
 
+const MAX_ATTEMPTS: u32 = 3;
+let mut attempt = 0;
 let (completion, metadata) = loop {
-    let options = RequestOptions::new().idempotency_key(key);
-    match client.with_diagnostics().completion_with_options(params.clone(), options).await {
+    attempt += 1;
+    let options = RequestOptions::new().idempotency_key(key.clone());
+    let error = match client.with_diagnostics().completion_with_options(params.clone(), options).await {
         Ok(answer) => break answer,
+        Err(error) => error,
+    };
+    let wait_secs = match &error {
         // The first request with this key is still running: wait, then ask again.
-        Err(OtariError::IdempotencyInFlight(details)) => {
-            let wait = details.retry_after_secs().unwrap_or(5);
-            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
-        }
+        OtariError::IdempotencyInFlight(details) => details.retry_after_secs().unwrap_or(5),
         // Outcome unknown: the gateway may have run it. Retry with the same key.
-        Err(OtariError::Http(_) | OtariError::Timeout { .. }) => continue,
-        Err(other) => return Err(other),
+        OtariError::Http(_) | OtariError::Timeout { .. } => 1 << attempt,
+        _ => return Err(error),
+    };
+    if attempt == MAX_ATTEMPTS {
+        return Err(error);
     }
+    tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
 };
 println!("replayed: {}", metadata.idempotent_replayed());
 ```
-
-Use a real backoff and an attempt limit in place of the bare `continue`.
 
 - **Opt in per call.** The key goes only in the `Idempotency-Key` header, never
   in the body. Pass it through `RequestOptions` to `completion_with_options`,
@@ -718,10 +741,12 @@ Use a real backoff and an attempt limit in place of the bare `continue`.
   request with this key has not finished. Wait `retry_after_secs()`, then resend
   with the same key, backing off. Do not switch keys while it is running: a new
   key runs and bills the request again.
-- **422 means the key was used for a different request.** The gateway sends no
-  error code for this, and plain validation errors are also 422, so the SDK
-  reports it as `OtariError::InvalidRequest` with the gateway's message. Use a
-  new key.
+- **A 422 may mean the key was used for a different request.** The gateway
+  answers 422 both for a key reused with a different request and for a plain
+  validation error, with no error code that tells them apart, so a 422 alone
+  does not prove a key mismatch. The SDK reports both as
+  `OtariError::InvalidRequest` with the gateway's message. Once you know the
+  request changed, use a new key.
 - **Replays are free.** A replay calls no provider, reserves no budget and
   writes no usage row; it returns the original body (with its
   `usage.cost_usd`) and the original `request_id()`.
@@ -729,7 +754,9 @@ Use a real backoff and an attempt limit in place of the bare `continue`.
 - **The gateway must have it turned on.** It needs `OTARI_SECRET_KEY` (SQLite
   deployments generate one) and a retention above zero; otherwise the header
   is silently ignored and every retry runs again. A keyed retry with
-  `idempotent_replayed()` false tells you that happened.
+  `idempotent_replayed()` false ran again and was billed again, but that alone
+  does not prove idempotency is off: the stored answer may have expired or not
+  been kept, or the first attempt may have failed (see below).
 - **Stored answers expire.** Retention defaults to 24 hours. A keyed retry also
   runs and bills again when the response was over 8 MiB, when
   `OTARI_SECRET_KEY` was rotated, when the gateway died after the provider
@@ -783,14 +810,15 @@ let stream = client
   twice the keepalive interval (30 s or more; 60 s is a good default), or a
   slow first token is reported as a stall.
 
-Cancellation is Rust's own: dropping a call's future or a stream closes the
-connection and surfaces no error. A caller deadline from
+Cancellation is Rust's own: dropping a call's future or a stream ends your
+side of the call. It closes the connection to the gateway and surfaces no
+error, but it does not guarantee that the provider stops generating. A caller deadline from
 `tokio::time::timeout` yields that call's own `Elapsed`, never an `OtariError`.
 
 | Source | Surfaced as |
 |---|---|
 | An SDK limit expired | `OtariError::Timeout { phase, after }`, where `phase` is a `TimeoutPhase` (`Connect`, `Headers`, `Total` or `Idle`) and `after` is the configured limit. An `idle` expiry mid-stream is an `Err` item, never a clean end. |
-| The caller dropped the future or stream | nothing; the connection is closed |
+| The caller dropped the future or stream | nothing; the connection to the gateway is closed |
 | The caller's `tokio::time::timeout` | `tokio::time::error::Elapsed` |
 | A gateway HTTP 504 | `OtariError::Provider` ("Gateway timeout: ..."), unchanged |
 | The connection dropped before the answer arrived | `OtariError::Http(e)`; on a keyed call, the outcome is unknown, so retry with the same key |
@@ -799,8 +827,10 @@ connection and surfaces no error. A caller deadline from
 Calls made directly through `ControlPlane::config()` are bounded by `connect`
 and `total` too, and report expiry as the generated core's `reqwest::Error`.
 
-Cancelling a request stops further generation, but the gateway still settles
-the work already done, so a cancelled or timed-out call may still be charged.
+A cancelled or timed-out call may still be charged: the gateway bills the
+tokens the provider reported, and by default an estimate of output already
+streamed. See
+[Cost of a failed or interrupted request](https://github.com/mozilla-ai/otari/blob/main/docs/api-reference.md#cost-of-a-failed-or-interrupted-request).
 
 ## Errors
 
@@ -816,7 +846,7 @@ HTTP errors map to these variants:
 | `RateLimit` | 429, or `rate_limited` / `upstream_rate_limited` | 429 |
 | `ModelNotFound` | 404, or `model_not_found` / `invalid_model` | 404 |
 | `ContextLengthExceeded` | `context_length_exceeded` | `Provider` (`HTTP 400: ...`) |
-| `InvalidRequest` | Any other 400 or 422; also an invalid idempotency key or a zero timeout, before anything is sent | `Provider` (`HTTP 400: ...` or `HTTP 422: ...`) |
+| `InvalidRequest` | Unreleased. Any other 400 or 422; also an invalid idempotency key or a zero timeout, before anything is sent | `Provider` (`HTTP 400: ...` or `HTTP 422: ...`) |
 | `IdempotencyInFlight` | Unreleased. 409 on a chat, messages or responses call sent with an idempotency key | not applicable |
 | `BatchNotComplete` | 409 from a batch-results lookup, or from `chat`, `message` or `response` without a key | same |
 | `Provider` | 402 and `insufficient_funds` or `pricing_required` ("Insufficient funds"), 5xx, a gateway 504 ("Gateway timeout"), and any other status | same |
@@ -826,9 +856,23 @@ HTTP errors map to these variants:
 | `Http` | Transport failures, and a redirect (`e.is_redirect()`) | same |
 | `MissingApiKey`, `Serialization` | No token in explicit platform mode; a body that does not decode | same |
 
-On `main`, a recognized gateway code (the `Otari-Error-Code` header, or `code`
-in the body) decides the variant before the status does. 0.74.0 maps by status
-only.
+On `main` (Unreleased), the SDK classifies a failed response in this order:
+
+1. A 400 whose message says the provider does not support moderation is
+   `Unsupported` (0.74.0 does this too).
+2. A recognized gateway code (the `Otari-Error-Code` header, or `code` in the
+   body) decides the variant, whatever the status. It also wins over the
+   any-424-is-`ProviderSetup` rule, which applies only when no recognized code
+   is present.
+3. A 409 on a call sent with an idempotency key is `IdempotencyInFlight`.
+4. Otherwise the status decides, as in the table.
+
+Calls that go through the generated core (`list_models`, `image_generation`
+and the control plane) see only the response body: they read `code` from it,
+but not the `Otari-Error-Code`, `Otari-Request-ID`, `Retry-After` or
+`Otari-Budget-Scope` headers, so `request_id()` and the retry and budget
+details are `None` for their errors. 0.74.0 maps by status only, after the
+moderation check.
 
 This handling works on 0.74.0 and on `main`:
 
@@ -898,14 +942,17 @@ address the gateway answers on.
 
 ## Reference and contributing
 
-### Otari documentation and other SDKs
+### Otari documentation
 
 - [Otari docs](https://github.com/mozilla-ai/otari/blob/main/docs/index.md): the gateway, the platform and its concepts
 - [Hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/quickstart.md) and [self-hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/self-hosted-quickstart.md)
 - [API reference](https://github.com/mozilla-ai/otari/blob/main/docs/api-reference.md): base URLs, authentication and error codes
 - [Models](https://github.com/mozilla-ai/otari/blob/main/docs/models.md) and [model providers](https://github.com/mozilla-ai/otari/blob/main/docs/model-providers.md)
+
+### SDK reference
+
+- [API documentation for this crate](https://docs.rs/otari) on docs.rs (0.74.0)
 - [Python SDK](https://github.com/mozilla-ai/otari-sdk-python), [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts) and [Go SDK](https://github.com/mozilla-ai/otari-sdk-go)
-- [API documentation for this crate](https://docs.rs/otari) on docs.rs
 
 ### Development
 

@@ -2,14 +2,19 @@
 //!
 //! # Setup
 //!
-//! Hosted (otari.ai), with an API key from your workspace's API keys page:
+//! Hosted (otari.ai), with an API key from your workspace's API keys page.
+//! `OTARI_API_BASE` overrides the hosted origin and receives the key, so set
+//! it first:
 //! ```sh
+//! unset OTARI_API_BASE                          # United States
+//! # export OTARI_API_BASE=https://eu.api.otari.ai  # European Union instead
 //! export OTARI_AI_TOKEN=otk_...
 //! export OTARI_MODEL=...   # a selector copied from the Models page
 //! ```
 //!
-//! Self-hosted gateway (unset `OTARI_AI_TOKEN`, which takes precedence):
+//! Self-hosted gateway:
 //! ```sh
+//! unset OTARI_AI_TOKEN   # it takes precedence over OTARI_API_KEY
 //! export OTARI_API_BASE=http://localhost:8000
 //! export OTARI_API_KEY=...
 //! export OTARI_MODEL=openai:gpt-4o-mini
