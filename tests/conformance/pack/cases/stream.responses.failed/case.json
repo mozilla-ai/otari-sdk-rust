@@ -1,0 +1,54 @@
+{
+  "call": {
+    "api": "responses",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": true
+  },
+  "contract": "p0b_streams",
+  "expect": {
+    "also_acceptable": [
+      {
+        "outcome": "stream_error",
+        "reason": "SDK that raises on response.failed instead of yielding it (P0-B prefers yield)"
+      }
+    ],
+    "outcome": "ok",
+    "request_id": "req_conf_stream_responses_failed_{{call}}",
+    "stream": {
+      "terminal": "response.failed",
+      "text": "",
+      "usage": null
+    }
+  },
+  "id": "stream.responses.failed",
+  "notes": "P0-B rule 2: response.failed is yielded as an event and ends the stream.",
+  "protocol": "responses",
+  "request": {
+    "body_match": {
+      "model": "conf-model",
+      "stream": true
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/responses$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.sse",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "text/event-stream",
+      "Otari-Request-ID": "req_conf_stream_responses_failed_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": true,
+  "tier": "replay"
+}

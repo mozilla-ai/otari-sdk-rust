@@ -1,0 +1,52 @@
+{
+  "call": {
+    "api": "responses",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": true
+  },
+  "contract": "p0b_streams",
+  "expect": {
+    "error": {
+      "code": "provider_stream_interrupted",
+      "kind": "stream_error",
+      "provider": null,
+      "request_id": "req_conf_stream_responses_error_event_{{call}}"
+    },
+    "outcome": "stream_error",
+    "request_id": "req_conf_stream_responses_error_event_{{call}}",
+    "stream": {
+      "text": "Hel"
+    }
+  },
+  "id": "stream.responses.error_event",
+  "notes": "Gateway Responses error: event: error, no [DONE] after it.",
+  "protocol": "responses",
+  "request": {
+    "body_match": {
+      "model": "conf-model",
+      "stream": true
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/responses$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.sse",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "text/event-stream",
+      "Otari-Request-ID": "req_conf_stream_responses_error_event_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": true,
+  "tier": "replay"
+}

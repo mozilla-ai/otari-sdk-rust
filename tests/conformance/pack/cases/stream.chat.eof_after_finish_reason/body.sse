@@ -1,0 +1,4 @@
+data: {"id": "conf-1", "object": "chat.completion.chunk", "created": 0, "model": "conf-model", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hello"}, "finish_reason": null}]}
+
+data: {"id": "conf-1", "object": "chat.completion.chunk", "created": 0, "model": "conf-model", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+

@@ -1,0 +1,53 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": true
+  },
+  "contract": "p0a_errors",
+  "expect": {
+    "error": {
+      "budget_scope": "user",
+      "code": "budget_exceeded",
+      "kind": "budget_exceeded",
+      "request_id": "req_conf_err_stream_403_budget_exceeded_{{call}}",
+      "retry_after_s": null,
+      "status": 403
+    },
+    "outcome": "http_error",
+    "request_id": "req_conf_err_stream_403_budget_exceeded_{{call}}"
+  },
+  "id": "err.stream.403.budget_exceeded",
+  "notes": "stream:true request refused before the first chunk: same typed error as non-stream.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model",
+      "stream": true
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json",
+      "Otari-Budget-Scope": "user",
+      "Otari-Error-Code": "budget_exceeded",
+      "Otari-Request-ID": "req_conf_err_stream_403_budget_exceeded_{{call}}"
+    },
+    "status": 403
+  },
+  "source": "synthetic",
+  "stream": true,
+  "tier": "replay"
+}

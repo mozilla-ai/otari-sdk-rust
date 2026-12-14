@@ -1,0 +1,5 @@
+event: response.created
+data: {"type": "response.created", "response": {"id": "conf-1", "object": "response", "created_at": 0, "model": "conf-model", "output": [], "status": "in_progress"}}
+
+data: {"type": "error", "code": "server_error", "message": "Upstream error", "param": null}
+

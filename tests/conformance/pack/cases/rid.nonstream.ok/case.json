@@ -1,0 +1,43 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "request_id",
+  "expect": {
+    "outcome": "ok",
+    "request_id": "req_conf_rid_nonstream_ok_{{call}}",
+    "text": "Hello"
+  },
+  "id": "rid.nonstream.ok",
+  "notes": "Call twice in one namespace: the SDK must report _1 then _2 (per-call, never cached).",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json",
+      "Otari-Request-ID": "req_conf_rid_nonstream_ok_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}

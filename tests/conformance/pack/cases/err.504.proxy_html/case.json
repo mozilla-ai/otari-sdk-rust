@@ -1,0 +1,49 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "p0a_errors",
+  "expect": {
+    "error": {
+      "budget_scope": null,
+      "code": null,
+      "kind": "timeout",
+      "request_id": null,
+      "retry_after_s": null,
+      "status": 504
+    },
+    "outcome": "http_error",
+    "request_id": null
+  },
+  "id": "err.504.proxy_html",
+  "notes": "Legacy/proxy page: no code, no request id, non-JSON body.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.txt",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "text/html"
+    },
+    "status": 504
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}

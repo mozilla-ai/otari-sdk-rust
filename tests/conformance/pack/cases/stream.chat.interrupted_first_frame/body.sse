@@ -1,0 +1,4 @@
+data: {"error": {"message": "The provider stream was interrupted", "type": "server_error", "code": "provider_stream_interrupted"}}
+
+data: [DONE]
+

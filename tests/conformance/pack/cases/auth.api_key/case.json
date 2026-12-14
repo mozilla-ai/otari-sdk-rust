@@ -1,0 +1,46 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "auth",
+  "expect": {
+    "outcome": "ok",
+    "request_id": "req_conf_auth_api_key_{{call}}",
+    "text": "Hello"
+  },
+  "id": "auth.api_key",
+  "notes": "Explicit credential + explicit base URL; no env vars. Server answers 400 conformance_mismatch if the auth header is wrong or the other mode's header is present.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_absent": [
+      "authorization"
+    ],
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json",
+      "Otari-Request-ID": "req_conf_auth_api_key_{{call}}"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}

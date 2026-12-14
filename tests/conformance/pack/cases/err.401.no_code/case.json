@@ -1,0 +1,49 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "p0a_errors",
+  "expect": {
+    "error": {
+      "budget_scope": null,
+      "code": null,
+      "kind": "authentication",
+      "request_id": null,
+      "retry_after_s": null,
+      "status": 401
+    },
+    "outcome": "http_error",
+    "request_id": null
+  },
+  "id": "err.401.no_code",
+  "notes": "Legacy shape: no code, no request id (gateway 401 has none).",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 401
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}

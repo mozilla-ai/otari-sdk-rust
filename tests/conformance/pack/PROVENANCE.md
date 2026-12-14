@@ -1,0 +1,23 @@
+# Fixture provenance and license
+
+- **License**: The pack, including every fixture, is licensed under Apache-2.0 (`LICENSE`), the same license as the four Otari SDK repositories.
+- **Origin**: Every case is `source: "synthetic"`. Fixtures were hand-authored on 2026-12-14 for the Otari SDK rollout item 3. No bytes were recorded from a running gateway, and no case contains customer data, user prompts, real request IDs or real credentials.
+  - Placeholder credentials: `conf-key` and `conf-platform-token`.
+  - The billing URL uses the reserved `.invalid` TLD.
+- **Contract sources**: The wire formats were copied from these read-only references:
+  - **`mozilla-ai/otari` @ `5984c344d`, `src/gateway/streaming.py`**:
+    - Chat error frame `data: {"error": {...}}`, followed by `data: [DONE]`
+    - Responses `event: error` with no `[DONE]`; terminal events `response.completed|incomplete|failed`
+    - Messages `event: error` carrying `{"type": "error", "error": {"type": "api_error", ...}}` with no code; `message_stop` with no `[DONE]`
+    - Keepalives: `: keepalive` comment (Chat, Responses) and `event: ping` (Messages)
+    - SSE `data` JSON uses Python `json.dumps` default separators.
+  - **Same commit, `src/gateway/core/error_codes.py` and `src/gateway/main.py` (`_http_exception_handler`)**:
+    - Error headers: `Otari-Error-Code`, `Otari-Budget-Scope`, `Retry-After`, `Otari-Rate-Limit-Rule` and `Otari-Billing-Url`
+    - Error bodies: compact `{"detail", "code", ...extra}`
+    - Code names
+  - **Item 1 (P0-A) code-first errors spec**: `item1-code-first-errors-spec.md`, in the rollout scratch folder. Covers code precedence, validation, the known-code table and status fallback.
+  - **Item 2 (P0-B) streaming terminal rules**: the item 2 lead's `common.md` brief. Covers error frames, legitimate endings, early EOF, cancellation and safe errors.
+  - **Item 3 design draft**: `/tmp/otari-implementation-03-c46de753.md`. The deviations are listed in `README.md`.
+- **Verification**: `selftest.py` proves that each `expect` block follows from the fixture bytes under those rules, using `reference_client.py`, over a real loopback socket.
+  - **Smoke test against a real SDK**: the Python SDK at `2648556e` was run against `auth.*`, three `err.*` cases, three `stream.chat.*` cases and `cancel.stream_mid`. The SDK's public client reached the server through the `/__case/<id>@<run>` base-URL prefix in both auth modes. The cancel handshake was observed.
+- **Upgrading to recorded fixtures**: A later T2 recorder may re-capture cases from a live gateway. Those cases switch to `source: "recorded"`, with the gateway commit noted in the PR, after the normalisation rules in the item-3 draft §2 are applied.

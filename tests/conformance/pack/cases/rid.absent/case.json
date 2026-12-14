@@ -1,0 +1,42 @@
+{
+  "call": {
+    "api": "chat",
+    "auth": "api_key",
+    "credential": "conf-key",
+    "input": "Say hello",
+    "max_retries": 0,
+    "model": "conf-model",
+    "stream": false
+  },
+  "contract": "request_id",
+  "expect": {
+    "outcome": "ok",
+    "request_id": null,
+    "text": "Hello"
+  },
+  "id": "rid.absent",
+  "notes": "No Otari-Request-ID header: SDK reports None/null/\"\" without crashing.",
+  "protocol": "chat",
+  "request": {
+    "body_match": {
+      "model": "conf-model"
+    },
+    "headers_match": {
+      "otari-key": "^(Bearer )?conf-key$"
+    },
+    "method": "POST",
+    "path": "^/api/v1/chat/completions$"
+  },
+  "response": {
+    "after_body": "close",
+    "body_file": "body.json",
+    "delay_headers_ms": 0,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "source": "synthetic",
+  "stream": false,
+  "tier": "replay"
+}
