@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.74.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.73.0...otari-0.74.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* GATEWAY_API_BASE, GATEWAY_API_KEY, GATEWAY_ADMIN_KEY and GATEWAY_PLATFORM_TOKEN are no longer read. Use OTARI_API_BASE, OTARI_API_KEY, OTARI_ADMIN_KEY and OTARI_AI_TOKEN instead.
+
+### Features
+
+* prefix all environment variables with OTARI_ ([#89](https://github.com/mozilla-ai/otari-sdk-rust/issues/89)) ([a91cb6c](https://github.com/mozilla-ai/otari-sdk-rust/commit/a91cb6c62857be7f381f4e3f4923f4f4b68a035a))
+
 ## [0.73.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.6.0...otari-0.73.0) (2026-12-14)
 
 
