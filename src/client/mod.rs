@@ -1016,6 +1016,7 @@ async fn convert_error(response: reqwest::Response) -> OtariError {
     let detail_with_retry = append_retry(&detail, ctx.retry_after.as_deref());
 
     match status {
+        400 | 422 => OtariError::invalid_request(detail_with_retry),
         401 | 403 => OtariError::authentication(detail_with_retry),
         402 => OtariError::provider_error(format!("Insufficient funds: {detail_with_retry}")),
         404 => OtariError::model_not_found(detail_with_retry),

@@ -42,8 +42,9 @@ pub(crate) fn make_configuration(gateway_root: &str, client: reqwest::Client) ->
 /// Map a generated `Error<T>` to the SDK's typed [`OtariError`].
 ///
 /// Mirrors the Python reference's status -> error table:
-///   401/403 -> auth, 402 -> insufficient funds, 404 -> model-not-found,
-///   409 -> batch-not-complete, 429 -> rate-limit (+ retry-after),
+///   400/422 -> invalid request, 401/403 -> auth, 402 -> insufficient funds,
+///   404 -> model-not-found, 409 -> batch-not-complete,
+///   429 -> rate-limit (+ retry-after),
 ///   504 -> gateway-timeout, 502/5xx -> upstream-provider, the locked
 ///   moderation-capability 400 -> unsupported (surfaced in both modes),
 ///   else -> generic provider error. A recognized gateway error code takes
@@ -270,6 +271,7 @@ pub(crate) fn map_response(status: u16, body: &str, ctx: &ErrorContext) -> Otari
     let detail_with_retry = append_retry(&detail, ctx.retry_after.as_deref());
 
     match status {
+        400 | 422 => OtariError::invalid_request(detail_with_retry),
         401 | 403 => OtariError::authentication(detail_with_retry),
         402 => OtariError::provider_error(format!("Insufficient funds: {detail_with_retry}")),
         404 => OtariError::model_not_found(detail_with_retry),
@@ -620,7 +622,7 @@ mod tests {
         let body = r#"{"detail":"x","code":"future_thing"}"#;
         assert!(matches!(
             map_response(400, body, &ctx(&[])),
-            OtariError::Provider { .. }
+            OtariError::InvalidRequest { .. }
         ));
         assert!(matches!(
             map_response(403, body, &ctx(&[])),
@@ -636,7 +638,7 @@ mod tests {
             r#"{"detail":"bad field","code":"validation_error"}"#,
             &ctx(&[]),
         );
-        assert!(matches!(err, OtariError::Provider { .. }));
+        assert!(matches!(err, OtariError::InvalidRequest { .. }));
     }
 
     #[test]

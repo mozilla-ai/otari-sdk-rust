@@ -1313,7 +1313,7 @@ async fn batch_401_returns_authentication_error() {
 }
 
 #[tokio::test]
-async fn batch_422_returns_provider_error() {
+async fn batch_422_returns_invalid_request() {
     let server = MockServer::start().await;
 
     Mock::given(method("POST"))
@@ -1327,7 +1327,7 @@ async fn batch_422_returns_provider_error() {
     let gw = Otari::from_config(platform_config(&server.uri())).unwrap();
     let params = CreateBatchParams::new("xyz:model", vec![]);
     let err = gw.create_batch(params).await.unwrap_err();
-    assert!(matches!(err, OtariError::Provider { .. }));
+    assert!(matches!(err, OtariError::InvalidRequest { .. }));
     assert!(err.to_string().contains("Unsupported provider"));
 }
 
