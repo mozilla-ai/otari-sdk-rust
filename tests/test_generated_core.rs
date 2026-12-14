@@ -10,7 +10,7 @@
 //! exercised end to end — these feed mocked SSE bytes only.
 
 use futures::StreamExt;
-use otari::{Config, Otari, OtariError};
+use otari::{CompletionParams, Config, Message, Otari, OtariError};
 use serde_json::json;
 use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -296,6 +296,91 @@ async fn response_returns_raw_value() {
     assert_eq!(result["id"], "resp-1");
 }
 
+#[tokio::test]
+async fn buffered_inference_returns_metadata_and_preserves_payloads() {
+    let server = MockServer::start().await;
+    for (route, payload, request_id) in [
+        ("/api/v1/chat/completions", chat_response(), "req-chat"),
+        ("/api/v1/responses", json!({"id": "resp-1"}), "req-response"),
+        ("/api/v1/messages", json!({"id": "msg-1"}), "req-message"),
+    ] {
+        Mock::given(method("POST"))
+            .and(path(route))
+            .and(header("Otari-Key", "Bearer vk"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(payload)
+                    .insert_header("otari-request-id", request_id)
+                    .insert_header("Otari-Attempt-ID", "different-attempt"),
+            )
+            .mount(&server)
+            .await;
+    }
+
+    let client = key_client(&server.uri());
+    let metadata = client.with_response_metadata();
+    let completion = metadata
+        .completion(CompletionParams::new("m", vec![Message::user("Hi")]))
+        .await
+        .unwrap();
+    assert_eq!(completion.request_id.as_deref(), Some("req-chat"));
+    assert_eq!(completion.data.content(), Some("Hi"));
+
+    let chat = metadata
+        .chat(json!({"model": "m", "messages": []}))
+        .await
+        .unwrap();
+    assert_eq!(chat.request_id.as_deref(), Some("req-chat"));
+    assert_eq!(chat.data.id, "chatcmpl-1");
+
+    let response = metadata
+        .response(json!({"model": "m", "input": "Hi"}))
+        .await
+        .unwrap();
+    assert_eq!(response.request_id.as_deref(), Some("req-response"));
+    assert_eq!(response.data["id"], "resp-1");
+
+    let message = metadata
+        .message(json!({"model": "m", "messages": [], "max_tokens": 8}))
+        .await
+        .unwrap();
+    assert_eq!(message.request_id.as_deref(), Some("req-message"));
+    assert_eq!(message.data["id"], "msg-1");
+}
+
+#[tokio::test]
+async fn inference_metadata_is_optional_and_errors_stay_typed() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/responses"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "resp-1"}))
+                .insert_header("Otari-Attempt-ID", "attempt-only"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/messages"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"detail": "denied"})))
+        .mount(&server)
+        .await;
+
+    let client = platform_client(&server.uri());
+    let metadata = client.with_response_metadata();
+    let response = metadata
+        .response(json!({"model": "m", "input": "Hi"}))
+        .await
+        .unwrap();
+    assert_eq!(response.request_id, None);
+    assert_eq!(response.data["id"], "resp-1");
+    let err = metadata
+        .message(json!({"model": "m", "messages": [], "max_tokens": 8}))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, OtariError::Authentication { .. }));
+}
+
 // ---------------------------------------------------------------------------
 // Error mapping (generated Error<T> -> typed OtariError), both auth modes
 // ---------------------------------------------------------------------------
@@ -432,6 +517,65 @@ async fn message_stream_yields_raw_events_with_bearer() {
     let events: Vec<_> = stream.collect().await;
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].as_ref().unwrap()["type"], "message_start");
+}
+
+#[tokio::test]
+async fn stream_metadata_is_available_before_polling() {
+    let server = MockServer::start().await;
+    for (route, event) in [
+        (
+            "/api/v1/chat/completions",
+            r#"{"id":"c1","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}]}"#,
+        ),
+        ("/api/v1/responses", r#"{"type":"response.created"}"#),
+        ("/api/v1/messages", r#"{"type":"message_start"}"#),
+    ] {
+        let mut response =
+            ResponseTemplate::new(200).set_body_raw(sse_body(&[event]), "text/event-stream");
+        if route != "/api/v1/messages" {
+            response = response.insert_header("Otari-Request-ID", "req-stream");
+        }
+        Mock::given(method("POST"))
+            .and(path(route))
+            .and(header("Accept", "text/event-stream"))
+            .and(header("Authorization", "Bearer tk"))
+            .and(body_partial_json(json!({"stream": true})))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+    }
+
+    let client = platform_client(&server.uri());
+    let metadata = client.with_response_metadata();
+    let mut chat = metadata
+        .completion_stream(CompletionParams::new("m", vec![Message::user("Hi")]))
+        .await
+        .unwrap();
+    assert_eq!(chat.request_id.as_deref(), Some("req-stream"));
+    assert_eq!(
+        chat.data.next().await.unwrap().unwrap().content(),
+        Some("Hi")
+    );
+
+    let mut response = metadata
+        .response_stream(json!({"model": "m", "input": "Hi"}))
+        .await
+        .unwrap();
+    assert_eq!(response.request_id.as_deref(), Some("req-stream"));
+    assert_eq!(
+        response.data.next().await.unwrap().unwrap()["type"],
+        "response.created"
+    );
+
+    let mut message = metadata
+        .message_stream(json!({"model": "m", "messages": [], "max_tokens": 8}))
+        .await
+        .unwrap();
+    assert_eq!(message.request_id, None);
+    assert_eq!(
+        message.data.next().await.unwrap().unwrap()["type"],
+        "message_start"
+    );
 }
 
 // ---------------------------------------------------------------------------

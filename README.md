@@ -205,6 +205,28 @@ let resp = client
 println!("{}", resp["id"]);
 ```
 
+### Response metadata
+
+Use `with_response_metadata()` on the `Otari` client to read the gateway's
+`Otari-Request-ID` from successful Chat, Messages, and Responses calls. The
+ID is available in both hosted and standalone deployments.
+
+```rust
+use otari::{Config, Otari};
+use serde_json::json;
+
+let client = Otari::from_config(Config::default())?;
+let response = client
+    .with_response_metadata()
+    .response(json!({"model": "openai:gpt-4o-mini", "input": "Hello"}))
+    .await?;
+
+println!("{:?} {}", response.request_id, response.data["id"]);
+```
+
+For streaming calls, read `request_id` as soon as the method returns and poll
+the stream in `data`. The ID is `None` if the response omits the header.
+
 ### Embeddings
 
 Create embeddings via `client.embedding(...)`, which returns the generated

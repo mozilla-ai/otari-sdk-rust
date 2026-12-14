@@ -146,7 +146,7 @@ pub mod types;
 
 // Re-export main types for convenience
 pub use api::{completion, completion_stream, rerank, CompletionOptions, RerankOptions};
-pub use client::Otari;
+pub use client::{Otari, OtariResponse, WithResponseMetadata};
 pub use config::Config;
 pub use error::{OtariError, Result};
 pub use types::{
