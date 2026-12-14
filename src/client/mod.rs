@@ -39,6 +39,9 @@ use crate::_client::apis::{images_api, models_api};
 use crate::_client::models as gen_models;
 
 pub mod models;
+mod response_metadata;
+
+pub use response_metadata::{OtariResponse, WithResponseMetadata};
 
 use models::request::GatewayRequest;
 use models::response::GatewayResponse;
@@ -260,8 +263,18 @@ impl Otari {
 
     // ----- Completion operations -----
 
+    /// Opt in to the gateway's request ID on successful inference responses.
+    pub fn with_response_metadata(&self) -> WithResponseMetadata<'_> {
+        WithResponseMetadata::new(self)
+    }
+
     /// Create a chat completion.
     pub async fn completion(&self, params: CompletionParams) -> Result<ChatCompletion> {
+        let response = self.post_completion(params).await?;
+        decode_completion(response).await
+    }
+
+    async fn post_completion(&self, params: CompletionParams) -> Result<reqwest::Response> {
         let body: GatewayRequest = params.try_into()?;
 
         let response = self
@@ -276,7 +289,7 @@ impl Otari {
             return Err(convert_error(response).await);
         }
 
-        Ok(response.json::<GatewayResponse>().await?.into())
+        Ok(response)
     }
 
     /// Create a streaming chat completion.
@@ -285,6 +298,14 @@ impl Otari {
     /// choice has reported a `finish_reason`, the stream ends with an
     /// [`OtariError::Streaming`] item, because the completion was truncated.
     pub async fn completion_stream(&self, params: CompletionParams) -> Result<CompletionStream> {
+        let (response, model) = self.open_completion_stream(params).await?;
+        GatewayStream::new(decode_events(response), model).try_into()
+    }
+
+    async fn open_completion_stream(
+        &self,
+        params: CompletionParams,
+    ) -> Result<(reqwest::Response, String)> {
         let model = params.model_id.clone();
         let body = TryInto::<GatewayRequest>::try_into(params)?.stream();
 
@@ -293,9 +314,9 @@ impl Otari {
             .post(self.api_url("/chat/completions"))
             .json(&body);
 
-        let events = self.open_event_stream(request).await?;
+        let response = self.open_event_stream(request).await?;
 
-        GatewayStream::new(events, model).try_into()
+        Ok((response, model))
     }
 
     // ----- Rerank operations -----
@@ -747,16 +768,19 @@ impl Otari {
             .map_err(map_error)
     }
 
-    /// POST `body` to the gateway route `route` (a path below [`API_ROOT`]),
-    /// deserialize the 2xx response into the typed generated model `R`, and map
-    /// non-2xx responses through the shared error table (`otari-attempt-id` /
-    /// `retry-after` honored). `R = serde_json::Value` yields the raw response
-    /// for endpoints with no usable typed model.
+    /// Deserialize the successful JSON response as `R`. Use `serde_json::Value`
+    /// for endpoints without a usable typed model.
     async fn post_typed<R: serde::de::DeserializeOwned>(
         &self,
         route: &str,
         body: &serde_json::Value,
     ) -> Result<R> {
+        let response = self.post_json(route, body).await?;
+        decode_typed(response).await
+    }
+
+    /// POST JSON and map non-2xx responses through the shared error table.
+    async fn post_json(&self, route: &str, body: &serde_json::Value) -> Result<reqwest::Response> {
         let response = self
             .client
             .post(self.api_url(route))
@@ -786,8 +810,7 @@ impl Otari {
             ));
         }
 
-        let bytes = response.bytes().await?;
-        serde_json::from_slice::<R>(&bytes).map_err(OtariError::from)
+        Ok(response)
     }
 
     /// Stream a Responses-API response as raw JSON events.
@@ -820,27 +843,34 @@ impl Otari {
     async fn raw_stream(
         &self,
         route: &str,
-        mut body: serde_json::Value,
+        body: serde_json::Value,
     ) -> Result<crate::types::RawValueStream> {
+        let response = self.open_raw_stream(route, body).await?;
+        Ok(models::stream::raw_value_stream(decode_events(response)))
+    }
+
+    async fn open_raw_stream(
+        &self,
+        route: &str,
+        mut body: serde_json::Value,
+    ) -> Result<reqwest::Response> {
         if let Some(obj) = body.as_object_mut() {
             obj.insert("stream".to_string(), serde_json::Value::Bool(true));
         }
         let request = self.client.post(self.api_url(route)).json(&body);
 
-        let events = self.open_event_stream(request).await?;
-
-        Ok(models::stream::raw_value_stream(events))
+        self.open_event_stream(request).await
     }
 
-    /// Send `request` and decode the response body as an SSE event stream,
-    /// mapping a non-2xx response through the shared error table first.
+    /// Open an SSE response, mapping a non-2xx response through the shared
+    /// error table and checking the media type before the body is read.
     ///
     /// The gateway streams only when the request asks for it, so the `Accept`
     /// header is set here rather than at each call site.
     async fn open_event_stream(
         &self,
         request: reqwest::RequestBuilder,
-    ) -> Result<models::stream::EventStream> {
+    ) -> Result<reqwest::Response> {
         let response = request.header("Accept", "text/event-stream").send().await?;
 
         let status = response.status().as_u16();
@@ -867,8 +897,21 @@ impl Otari {
             });
         }
 
-        Ok(Box::pin(response.bytes_stream().eventsource()))
+        Ok(response)
     }
+}
+
+async fn decode_completion(response: reqwest::Response) -> Result<ChatCompletion> {
+    Ok(response.json::<GatewayResponse>().await?.into())
+}
+
+async fn decode_typed<R: serde::de::DeserializeOwned>(response: reqwest::Response) -> Result<R> {
+    let bytes = response.bytes().await?;
+    serde_json::from_slice(&bytes).map_err(OtariError::from)
+}
+
+fn decode_events(response: reqwest::Response) -> models::stream::EventStream {
+    Box::pin(response.bytes_stream().eventsource())
 }
 
 /// Resolve auth mode and build the appropriate HTTP headers.
