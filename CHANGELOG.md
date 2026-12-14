@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.73.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.6.0...otari-0.73.0) (2026-12-14)
+
+
+### Continuous Integration
+
+* version the SDK with the Otari release it is generated from ([#86](https://github.com/mozilla-ai/otari-sdk-rust/issues/86)) ([31a7728](https://github.com/mozilla-ai/otari-sdk-rust/commit/31a7728e5b7ae7891ca1f0854acb949374f2a68f))
+
 ## [0.6.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.5.0...otari-0.6.0) (2026-12-14)
 
 
