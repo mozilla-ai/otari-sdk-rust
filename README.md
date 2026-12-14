@@ -189,8 +189,10 @@ slash.
 Do not append `/api` or `/api/v1`. The gateway docs give
 `https://api.otari.ai/api/v1` as the base URL for OpenAI clients, but this SDK
 adds that path itself: with `OTARI_API_BASE=https://api.otari.ai/api/v1`,
-requests go to `/api/v1/api/v1/...`, and the gateway's 404 surfaces as
-`OtariError::ModelNotFound` on every call.
+requests go to `/api/v1/api/v1/...` and every call gets a 404. On the
+completion routes that 404 surfaces as `OtariError::ModelNotFound`; other
+routes map it differently (the batch routes report it as
+`OtariError::Provider`).
 
 ## Usage
 
@@ -270,7 +272,7 @@ while let Some(chunk) = stream.next().await {
 println!("\nTotal tokens: {:?}", accumulator.usage);
 ```
 
-Dropping the stream closes its connection to the gateway; see
+Dropping the stream ends its local handling; see
 [Timeouts and cancellation](#timeouts-and-cancellation) for what that does
 and does not stop. A chat stream ends cleanly on `[DONE]`, or when the body
 ends after a choice reported its `finish_reason`. A gateway error event, or a
@@ -659,8 +661,8 @@ and a gateway that does not report cost inline. To recover the settled cost
 of a request, for example after an error, look it up with
 `GET /api/v1/usage/requests/{request_id}` (the generated
 `control_plane::apis::usage_api::usage_get_request_settlement`). It needs the
-`usage:read` scope. An API key can look up only its own requests; the master
-key can look up any. A 404 means the request has not settled yet, is unknown,
+`usage:read` scope when called with an API key, and an API key can look up
+only its own requests; the master key can look up any. A 404 means the request has not settled yet, is unknown,
 belongs to another key, or wrote no usage row.
 
 Streaming methods return a `StreamWithMetadata`, which yields the same items as
@@ -685,6 +687,7 @@ run and bill the request twice. An idempotency key lets the gateway recognize
 the retry and answer it with the stored response instead.
 
 ```rust
+use std::time::Duration;
 use otari::{CompletionParams, Config, Message, Otari, OtariError, RequestOptions};
 
 let client = Otari::from_config(Config::default())?;
@@ -698,7 +701,10 @@ let order_id = 4217;
 let key = format!("order-{order_id}-summary");
 
 const MAX_ATTEMPTS: u32 = 3;
+const MAX_WAIT: Duration = Duration::from_secs(30); // cap on any single wait
+const RETRY_BUDGET: Duration = Duration::from_secs(60); // cap on all waits together
 let mut attempt = 0;
+let mut waited = Duration::ZERO;
 let (completion, metadata) = loop {
     attempt += 1;
     let options = RequestOptions::new().idempotency_key(key.clone());
@@ -706,17 +712,23 @@ let (completion, metadata) = loop {
         Ok(answer) => break answer,
         Err(error) => error,
     };
-    let wait_secs = match &error {
-        // The first request with this key is still running: wait, then ask again.
-        OtariError::IdempotencyInFlight(details) => details.retry_after_secs().unwrap_or(5),
+    let backoff = Duration::from_secs(1 << attempt); // 2 s, then 4 s
+    let wait = match &error {
+        // The first request with this key is still running: back off, and wait
+        // at least as long as the gateway's Retry-After.
+        OtariError::IdempotencyInFlight(details) => {
+            backoff.max(Duration::from_secs(details.retry_after_secs().unwrap_or(0)))
+        }
         // Outcome unknown: the gateway may have run it. Retry with the same key.
-        OtariError::Http(_) | OtariError::Timeout { .. } => 1 << attempt,
+        OtariError::Http(_) | OtariError::Timeout { .. } => backoff,
         _ => return Err(error),
-    };
-    if attempt == MAX_ATTEMPTS {
+    }
+    .min(MAX_WAIT);
+    if attempt == MAX_ATTEMPTS || waited + wait > RETRY_BUDGET {
         return Err(error);
     }
-    tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
+    tokio::time::sleep(wait).await;
+    waited += wait;
 };
 println!("replayed: {}", metadata.idempotent_replayed());
 ```
@@ -754,9 +766,11 @@ println!("replayed: {}", metadata.idempotent_replayed());
 - **The gateway must have it turned on.** It needs `OTARI_SECRET_KEY` (SQLite
   deployments generate one) and a retention above zero; otherwise the header
   is silently ignored and every retry runs again. A keyed retry with
-  `idempotent_replayed()` false ran again and was billed again, but that alone
-  does not prove idempotency is off: the stored answer may have expired or not
-  been kept, or the first attempt may have failed (see below).
+  `idempotent_replayed()` false leaves the replay unconfirmed: the call may
+  have run again, and a fresh run is billed again. It does not prove
+  idempotency is off either: the marker may be missing or malformed, the
+  stored answer may have expired or not been kept, or the first attempt may
+  have failed (see below).
 - **Stored answers expire.** Retention defaults to 24 hours. A keyed retry also
   runs and bills again when the response was over 8 MiB, when
   `OTARI_SECRET_KEY` was rotated, when the gateway died after the provider
@@ -810,15 +824,16 @@ let stream = client
   twice the keepalive interval (30 s or more; 60 s is a good default), or a
   slow first token is reported as a stall.
 
-Cancellation is Rust's own: dropping a call's future or a stream ends your
-side of the call. It closes the connection to the gateway and surfaces no
-error, but it does not guarantee that the provider stops generating. A caller deadline from
+Cancellation is Rust's own: dropping a call's future or a stream ends its
+local handling and surfaces no error. The SDK stops reading the response,
+and normally the HTTP client then closes or discards the connection, but
+neither that nor the provider stopping its generation is guaranteed. A caller deadline from
 `tokio::time::timeout` yields that call's own `Elapsed`, never an `OtariError`.
 
 | Source | Surfaced as |
 |---|---|
 | An SDK limit expired | `OtariError::Timeout { phase, after }`, where `phase` is a `TimeoutPhase` (`Connect`, `Headers`, `Total` or `Idle`) and `after` is the configured limit. An `idle` expiry mid-stream is an `Err` item, never a clean end. |
-| The caller dropped the future or stream | nothing; the connection to the gateway is closed |
+| The caller dropped the future or stream | nothing; local handling ends |
 | The caller's `tokio::time::timeout` | `tokio::time::error::Elapsed` |
 | A gateway HTTP 504 | `OtariError::Provider` ("Gateway timeout: ..."), unchanged |
 | The connection dropped before the answer arrived | `OtariError::Http(e)`; on a keyed call, the outcome is unknown, so retry with the same key |
@@ -846,11 +861,11 @@ HTTP errors map to these variants:
 | `RateLimit` | 429, or `rate_limited` / `upstream_rate_limited` | 429 |
 | `ModelNotFound` | 404, or `model_not_found` / `invalid_model` | 404 |
 | `ContextLengthExceeded` | `context_length_exceeded` | `Provider` (`HTTP 400: ...`) |
-| `InvalidRequest` | Unreleased. Any other 400 or 422; also an invalid idempotency key or a zero timeout, before anything is sent | `Provider` (`HTTP 400: ...` or `HTTP 422: ...`) |
+| `InvalidRequest` | A request the SDK cannot serialize (tools, `tool_choice`, `logit_bias`). Unreleased: any other gateway 400 or 422, an invalid idempotency key and a zero timeout (the last two before anything is sent) | Only the serialization failures; a gateway 400 or 422 is `Provider` (`HTTP 400: ...` or `HTTP 422: ...`) |
 | `IdempotencyInFlight` | Unreleased. 409 on a chat, messages or responses call sent with an idempotency key | not applicable |
 | `BatchNotComplete` | 409 from a batch-results lookup, or from `chat`, `message` or `response` without a key | same |
 | `Provider` | 402 and `insufficient_funds` or `pricing_required` ("Insufficient funds"), 5xx, a gateway 504 ("Gateway timeout"), and any other status | same |
-| `Streaming` | An error event in a stream, or a stream cut short (Chat, Responses and Messages) | Chat streams only; see [Streaming](#streaming) |
+| `Streaming` | An error event in a stream, or a stream cut short (Chat, Responses and Messages) | Chat: an error event or a stream cut short. Responses and Messages: only an event that does not decode or a transport failure. See [Streaming](#streaming) |
 | `Unsupported` | A provider without moderation support | same |
 | `Timeout` | Unreleased. An SDK limit set with `with_timeouts` expired | not applicable |
 | `Http` | Transport failures, and a redirect (`e.is_redirect()`) | same |
@@ -935,10 +950,12 @@ Calls made with an idempotency key (Unreleased) map as follows; see
 | Connection lost before the answer arrived | `OtariError::Http`: outcome unknown |
 | An SDK timeout expired | `OtariError::Timeout`: outcome unknown |
 
-The SDK never follows a redirect, because the request carries credentials and a
-redirect may name another host. A redirect from the gateway fails with
-`OtariError::Http(e)` where `e.is_redirect()` is true; set the base URL to the
-address the gateway answers on.
+The HTTP clients the SDK builds never follow a redirect, because the request
+carries credentials and a redirect may name another host. A redirect from the
+gateway fails with `OtariError::Http(e)` where `e.is_redirect()` is true; set
+the base URL to the address the gateway answers on. A `reqwest::Client` you
+supply yourself, in the `Configuration` passed to `ControlPlane::new`, keeps its
+own redirect policy.
 
 ## Reference and contributing
 
