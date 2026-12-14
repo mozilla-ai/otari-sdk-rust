@@ -528,6 +528,66 @@ redirect may name another host. A redirect from the gateway fails with
 `OtariError::Http(e)` where `e.is_redirect()` is true; set the base URL to the
 address the gateway answers on.
 
+### Timeouts and cancellation
+
+The SDK sets no timeouts by default. `Otari::with_timeouts` adds any of four
+independent limits:
+
+| Knob | Applies to | Measured from, to |
+|---|---|---|
+| `connect` | every request | dial start, to TCP and TLS established |
+| `total` | buffered (non-streaming) calls, including `list_models` and the control-plane aliases | request start, to the body read and decoded |
+| `headers` | streaming calls | request start, to the status and headers received; defaults to `total` |
+| `idle` | stream bodies | last received byte, to the next received byte |
+
+```rust
+use std::time::Duration;
+use otari::{Otari, Timeout, Timeouts};
+
+let client = Otari::from_config(config)?.with_timeouts(
+    Timeouts::new()
+        .connect(Duration::from_secs(5))
+        .total(Duration::from_secs(120))
+        .idle(Duration::from_secs(60)),
+)?;
+
+// Per call: clone the client (cheap, it shares the connection pool) and
+// override field by field. Unset knobs inherit; `Timeout::Disabled` turns one off.
+let stream = client
+    .clone()
+    .with_timeouts(Timeouts::new().idle(Timeout::Disabled))?
+    .completion_stream(params)
+    .await?;
+```
+
+- `total` never bounds a stream body. For a wall-clock limit on a whole stream,
+  wrap its consumption in `tokio::time::timeout`.
+- A zero duration is rejected with `OtariError::InvalidRequest`.
+- Changing `connect` builds a new connection pool, so the returned client does
+  not reuse the original's open connections. The other knobs share the pool.
+- The gateway sends a keepalive on idle streams (every 15 s by default), and
+  keepalive comments and `ping` events reset `idle`. Set `idle` to at least
+  twice the keepalive interval (30 s or more; 60 s is a good default), or a
+  slow first token is reported as a stall.
+
+Cancellation is Rust's own: dropping a call's future or a stream closes the
+connection and surfaces no error. A caller deadline from
+`tokio::time::timeout` yields that call's own `Elapsed`, never an `OtariError`.
+
+| Source | Surfaced as |
+|---|---|
+| An SDK limit expired | `OtariError::Timeout { phase, after }`, where `phase` is a `TimeoutPhase` (`Connect`, `Headers`, `Total` or `Idle`) and `after` is the configured limit. An `idle` expiry mid-stream is an `Err` item, never a clean end. |
+| The caller dropped the future or stream | nothing; the connection is closed |
+| The caller's `tokio::time::timeout` | `tokio::time::error::Elapsed` |
+| A gateway HTTP 504 | `OtariError::Provider` ("Gateway timeout: ..."), unchanged |
+| A timeout the SDK did not set (for example on a `reqwest::Client` given to `ControlPlane::new`) | `OtariError::Http(e)` with `e.is_timeout()` true, unchanged |
+
+Calls made directly through `ControlPlane::config()` are bounded by `connect`
+and `total` too, and report expiry as the generated core's `reqwest::Error`.
+
+Cancelling a request stops further generation, but the gateway still settles
+the work already done, so a cancelled or timed-out call may still be charged.
+
 ### Tool calling
 
 ```rust

@@ -16,6 +16,9 @@ This SDK is a **thin, hand-written shell over an OpenAPI-generated typed core**.
     into the typed `OtariError`.
   - `src/client/models/stream.rs` implements SSE streaming via `eventsource-stream` (the
     generated core cannot stream).
+  - `src/timeout.rs` holds the opt-in SDK timeouts (`connect`, `total`, `headers`, `idle`). The `idle`
+    limit is enforced on the raw body bytes before SSE parsing, so keepalives reset it; an idle
+    expiry surfaces as `OtariError::Timeout`, never as a clean end of stream.
 
 ### Two auth modes (must both keep working)
 - **Platform** (`OTARI_AI_TOKEN`): `Authorization: Bearer`, base URL defaults to the hosted gateway.
@@ -48,6 +51,7 @@ mozilla-ai/otari#438.
   - `api.rs`: High-level functions (`completion()`, `completion_stream()`)
   - `core.rs`: Generated-core configuration and error mapping (`map_error()` / `map_response()`)
   - `error.rs`: Unified error types (`OtariError`)
+  - `timeout.rs`: `Timeouts` knobs applied by `Otari::with_timeouts`
   - `config.rs`: `Config` struct for client configuration
   - `client/`: hand-written `Otari` client shell (auth modes, endpoint methods) over the generated core
     - `client/models/stream.rs`: SSE streaming via `eventsource-stream`

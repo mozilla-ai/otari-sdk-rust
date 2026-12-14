@@ -32,6 +32,7 @@ use crate::core::{
     resolve_code, ErrorContext,
 };
 use crate::error::{OtariError, Result};
+use crate::timeout::{Limits, TimeoutPhase, Timeouts};
 use crate::types::{
     Batch, BatchResult, ChatCompletion, CompletionParams, CompletionStream, CreateBatchParams,
     ImageGenerationParams, ListBatchesOptions, ModerationParams, ModerationResponse, RerankParams,
@@ -51,7 +52,7 @@ pub use response_metadata::{
 
 use models::request::GatewayRequest;
 use models::response::GatewayResponse;
-use models::stream::{GatewayStream, RawStreamKind};
+use models::stream::{GatewayStream, IdleWatch, RawStreamKind};
 
 const OTARI_HEADER_NAME: &str = "Otari-Key";
 
@@ -141,10 +142,46 @@ fn api_key_from_env() -> Option<String> {
 /// # Ok(())
 /// # }
 /// ```
+///
+/// Cloning is cheap: the clone shares the connection pool. Combined with
+/// [`Otari::with_timeouts`] this gives one call its own limits:
+///
+/// ```rust,no_run
+/// # use std::time::Duration;
+/// # use otari::{CompletionParams, Message, Otari, Timeouts};
+/// # async fn example(client: &Otari) -> otari::Result<()> {
+/// let params = CompletionParams::new("openai:gpt-4o-mini", vec![Message::user("Hi")]);
+/// let stream = client
+///     .clone()
+///     .with_timeouts(Timeouts::new().idle(Duration::from_secs(60)))?
+///     .completion_stream(params)
+///     .await?;
+/// # let _ = stream;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone)]
 pub struct Otari {
     client: Client,
+    /// The auth headers baked into `client`, kept so it can be rebuilt.
+    headers: HeaderMap,
     api_base: String,
     platform_mode: bool,
+    timeouts: Timeouts,
+}
+
+/// Build the inference `reqwest::Client`.
+fn build_client(headers: HeaderMap, connect: Option<std::time::Duration>) -> Result<Client> {
+    let mut builder = Client::builder()
+        .user_agent(USER_AGENT)
+        .default_headers(headers)
+        .redirect(refuse_redirects());
+    if let Some(connect) = connect {
+        builder = builder.connect_timeout(connect);
+    }
+    builder
+        .build()
+        .map_err(|e| OtariError::provider_error(format!("Failed to build HTTP client: {e}")))
 }
 
 // A few methods here keep an `async` signature with nothing to await, so the
@@ -188,18 +225,64 @@ impl Otari {
             .trim_end_matches('/')
             .to_string();
 
-        let client = Client::builder()
-            .user_agent(USER_AGENT)
-            .default_headers(headers)
-            .redirect(refuse_redirects())
-            .build()
-            .map_err(|e| OtariError::provider_error(format!("Failed to build HTTP client: {e}")))?;
+        let client = build_client(headers.clone(), None)?;
 
         Ok(Self {
             client,
+            headers,
             api_base,
             platform_mode,
+            timeouts: Timeouts::new(),
         })
+    }
+
+    /// Return this client with `timeouts` applied over its current ones.
+    ///
+    /// The merge is field by field: a knob set in `timeouts` replaces the
+    /// current value, an unset knob keeps it, and
+    /// [`crate::Timeout::Disabled`] turns it off. No knob is set on a new
+    /// client, so nothing is bounded unless you call this. See
+    /// [`crate::timeout`] for what each knob measures.
+    ///
+    /// Changing `connect` builds a new connection pool, so the returned client
+    /// does not reuse the original's open connections; the other knobs keep
+    /// sharing it. To give a single call its own limits, call this on a
+    /// [`Clone`] of the client.
+    ///
+    /// # Errors
+    ///
+    /// [`OtariError::InvalidRequest`] when a knob is a zero duration.
+    pub fn with_timeouts(mut self, timeouts: Timeouts) -> Result<Self> {
+        timeouts.validate()?;
+        let merged = self.timeouts.merge(timeouts);
+        if merged.limits().connect != self.limits().connect {
+            self.client = build_client(self.headers.clone(), merged.limits().connect)?;
+        }
+        self.timeouts = merged;
+        Ok(self)
+    }
+
+    /// The timeouts this client applies.
+    pub const fn timeouts(&self) -> &Timeouts {
+        &self.timeouts
+    }
+
+    pub(crate) fn limits(&self) -> Limits {
+        self.timeouts.limits()
+    }
+
+    /// Run a buffered call under the `total` limit.
+    pub(crate) async fn bounded<T>(
+        &self,
+        fut: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let limits = self.limits();
+        limits.run(TimeoutPhase::Total, limits.total, fut).await
+    }
+
+    /// The idle watch for a stream opened by this client.
+    pub(crate) fn idle_watch(&self) -> IdleWatch {
+        IdleWatch::new(self.limits().idle)
     }
 
     /// Returns `true` if the client is using platform mode authentication.
@@ -238,18 +321,26 @@ impl Otari {
         if let Ok(val) = HeaderValue::from_str(&format!("Bearer {}", admin_key.into())) {
             headers.insert(AUTHORIZATION, val);
         }
-        let client = Client::builder()
+        // The generated functions take no per-request options, so the limits
+        // go on the client itself, which also bounds raw `config()` callers.
+        let limits = self.limits();
+        let mut builder = Client::builder()
             .user_agent(USER_AGENT)
             .default_headers(headers)
-            .redirect(refuse_redirects())
-            .build()
-            .unwrap_or_default();
+            .redirect(refuse_redirects());
+        if let Some(connect) = limits.connect {
+            builder = builder.connect_timeout(connect);
+        }
+        if let Some(total) = limits.total {
+            builder = builder.timeout(total);
+        }
+        let client = builder.build().unwrap_or_default();
 
         let mut config = crate::control_plane::Configuration::new();
         config.base_path = self.api_base.clone();
         config.user_agent = Some(USER_AGENT.to_string());
         config.client = client;
-        crate::control_plane::ControlPlane::new(config)
+        crate::control_plane::ControlPlane::with_limits(config, limits)
     }
 
     /// Build a generated-core [`Configuration`] for the typed inference and
@@ -282,8 +373,11 @@ impl Otari {
 
     /// Create a chat completion.
     pub async fn completion(&self, params: CompletionParams) -> Result<ChatCompletion> {
-        let response = self.post_completion(params).await?;
-        decode_completion(response).await
+        self.bounded(async {
+            let response = self.post_completion(params).await?;
+            decode_completion(response).await
+        })
+        .await
     }
 
     async fn post_completion(&self, params: CompletionParams) -> Result<reqwest::Response> {
@@ -314,7 +408,9 @@ impl Otari {
     /// chunk carries the token usage and no choices.
     pub async fn completion_stream(&self, params: CompletionParams) -> Result<CompletionStream> {
         let (response, model) = self.open_completion_stream(params).await?;
-        GatewayStream::new(decode_events(response), model).try_into()
+        let idle = self.idle_watch();
+        let stream = GatewayStream::new(decode_events(response, &idle), model).try_into()?;
+        Ok(idle.wrap(stream))
     }
 
     async fn open_completion_stream(
@@ -338,72 +434,84 @@ impl Otari {
 
     /// Rerank documents by relevance to a query.
     pub async fn rerank(&self, params: RerankParams) -> Result<RerankResponse> {
-        let body = models::rerank::GatewayRerankRequest::from(params);
+        self.bounded(async {
+            let body = models::rerank::GatewayRerankRequest::from(params);
 
-        let response = self
-            .client
-            .post(self.api_url("/rerank"))
-            .json(&body)
-            .send()
-            .await
-            .map_err(OtariError::from)?;
+            let response = self
+                .client
+                .post(self.api_url("/rerank"))
+                .json(&body)
+                .send()
+                .await
+                .map_err(OtariError::from)?;
 
-        let status = response.status().as_u16();
-        if status != 200 {
-            return Err(convert_error(response).await);
-        }
+            let status = response.status().as_u16();
+            if status != 200 {
+                return Err(convert_error(response).await);
+            }
 
-        response
-            .json::<RerankResponse>()
-            .await
-            .map_err(OtariError::from)
+            response
+                .json::<RerankResponse>()
+                .await
+                .map_err(OtariError::from)
+        })
+        .await
     }
 
     // ----- Batch operations -----
 
     /// Create a batch job.
     pub async fn create_batch(&self, params: CreateBatchParams) -> Result<Batch> {
-        let route = "/batches";
-        let response = self
-            .client
-            .post(self.api_url(route))
-            .json(&params)
-            .send()
-            .await?;
-        if response.status().as_u16() != 200 {
-            return Err(convert_batch_error(response, route).await);
-        }
-        Ok(response.json::<Batch>().await?)
+        self.bounded(async {
+            let route = "/batches";
+            let response = self
+                .client
+                .post(self.api_url(route))
+                .json(&params)
+                .send()
+                .await?;
+            if response.status().as_u16() != 200 {
+                return Err(convert_batch_error(response, route).await);
+            }
+            Ok(response.json::<Batch>().await?)
+        })
+        .await
     }
 
     /// Retrieve the status of a batch job.
     pub async fn retrieve_batch(&self, batch_id: &str, provider: &str) -> Result<Batch> {
-        let route = format!("/batches/{batch_id}");
-        let response = self
-            .client
-            .get(self.api_url(&route))
-            .query(&[("provider", provider)])
-            .send()
-            .await?;
-        if response.status().as_u16() != 200 {
-            return Err(convert_batch_error(response, &route).await);
-        }
-        Ok(response.json::<Batch>().await?)
+        self.bounded(async {
+            let route = format!("/batches/{batch_id}");
+            let response = self
+                .client
+                .get(self.api_url(&route))
+                .query(&[("provider", provider)])
+                .send()
+                .await?;
+            if response.status().as_u16() != 200 {
+                return Err(convert_batch_error(response, &route).await);
+            }
+            Ok(response.json::<Batch>().await?)
+        })
+        .await
     }
 
     /// Cancel a batch job.
     pub async fn cancel_batch(&self, batch_id: &str, provider: &str) -> Result<Batch> {
-        let route = format!("/batches/{batch_id}/cancel");
-        let response = self
-            .client
-            .post(self.api_url(&route))
-            .query(&[("provider", provider)])
-            .send()
-            .await?;
-        if response.status().as_u16() != 200 {
-            return Err(convert_batch_error(response, &route).await);
-        }
-        Ok(response.json::<Batch>().await?)
+        self.bounded(async {
+            let route = format!("/batches/{batch_id}/cancel");
+            let response = self
+                .client
+                .post(self.api_url(&route))
+                .query(&[("provider", provider)])
+                .send()
+                .await?;
+            if response.status().as_u16() != 200 {
+                return Err(convert_batch_error(response, &route).await);
+            }
+            Ok(response.json::<Batch>().await?)
+        })
+        .await
     }
 
     /// List batch jobs for a provider.
@@ -412,29 +520,32 @@ impl Otari {
         provider: &str,
         options: ListBatchesOptions,
     ) -> Result<Vec<Batch>> {
-        let route = "/batches";
-        let mut query: Vec<(&str, String)> = vec![("provider", provider.to_string())];
-        if let Some(after) = &options.after {
-            query.push(("after", after.clone()));
-        }
-        if let Some(limit) = options.limit {
-            query.push(("limit", limit.to_string()));
-        }
-        let response = self
-            .client
-            .get(self.api_url(route))
-            .query(&query)
-            .send()
-            .await?;
-        if response.status().as_u16() != 200 {
-            return Err(convert_batch_error(response, route).await);
-        }
-        #[derive(Deserialize)]
-        struct ListResponse {
-            data: Vec<Batch>,
-        }
-        let list_resp: ListResponse = response.json().await?;
-        Ok(list_resp.data)
+        self.bounded(async {
+            let route = "/batches";
+            let mut query: Vec<(&str, String)> = vec![("provider", provider.to_string())];
+            if let Some(after) = &options.after {
+                query.push(("after", after.clone()));
+            }
+            if let Some(limit) = options.limit {
+                query.push(("limit", limit.to_string()));
+            }
+            let response = self
+                .client
+                .get(self.api_url(route))
+                .query(&query)
+                .send()
+                .await?;
+            if response.status().as_u16() != 200 {
+                return Err(convert_batch_error(response, route).await);
+            }
+            #[derive(Deserialize)]
+            struct ListResponse {
+                data: Vec<Batch>,
+            }
+            let list_resp: ListResponse = response.json().await?;
+            Ok(list_resp.data)
+        })
+        .await
     }
 
     /// Retrieve the results of a completed batch job.
@@ -443,17 +554,20 @@ impl Otari {
         batch_id: &str,
         provider: &str,
     ) -> Result<BatchResult> {
-        let route = format!("/batches/{batch_id}/results");
-        let response = self
-            .client
-            .get(self.api_url(&route))
-            .query(&[("provider", provider)])
-            .send()
-            .await?;
-        if response.status().as_u16() != 200 {
-            return Err(convert_batch_error(response, &route).await);
-        }
-        Ok(response.json::<BatchResult>().await?)
+        self.bounded(async {
+            let route = format!("/batches/{batch_id}/results");
+            let response = self
+                .client
+                .get(self.api_url(&route))
+                .query(&[("provider", provider)])
+                .send()
+                .await?;
+            if response.status().as_u16() != 200 {
+                return Err(convert_batch_error(response, &route).await);
+            }
+            Ok(response.json::<BatchResult>().await?)
+        })
+        .await
     }
 
     // ----- Moderation -----
@@ -474,20 +588,23 @@ impl Otari {
     /// - Other [`OtariError`] variants for standard HTTP error mapping,
     ///   transport failures, and deserialization errors.
     pub async fn moderation(&self, params: ModerationParams) -> Result<ModerationResponse> {
-        let mut url = self.api_url("/moderations");
-        if params.include_raw {
-            url.push_str("?include_raw=true");
-        }
+        self.bounded(async {
+            let mut url = self.api_url("/moderations");
+            if params.include_raw {
+                url.push_str("?include_raw=true");
+            }
 
-        let body = serde_json::to_value(&params)?;
-        let response = self.client.post(&url).json(&body).send().await?;
+            let body = serde_json::to_value(&params)?;
+            let response = self.client.post(&url).json(&body).send().await?;
 
-        if !response.status().is_success() {
-            return Err(convert_error(response).await);
-        }
+            if !response.status().is_success() {
+                return Err(convert_error(response).await);
+            }
 
-        let body_bytes = response.bytes().await?;
-        serde_json::from_slice::<ModerationResponse>(&body_bytes).map_err(OtariError::from)
+            let body_bytes = response.bytes().await?;
+            serde_json::from_slice::<ModerationResponse>(&body_bytes).map_err(OtariError::from)
+        })
+        .await
     }
 
     // ----- Images -----
@@ -507,18 +624,23 @@ impl Otari {
         &self,
         params: ImageGenerationParams,
     ) -> Result<gen_models::ImagesResponse> {
-        let mut request =
-            gen_models::ImageGenerationRequest::new(params.model.clone(), params.prompt.clone());
-        request.n = params.n.map(Some);
-        request.quality = params.quality.map(Some);
-        request.response_format = params.response_format.map(Some);
-        request.size = params.size.map(Some);
-        request.style = params.style.map(Some);
-        request.user = params.user.map(Some);
+        self.bounded(async {
+            let mut request = gen_models::ImageGenerationRequest::new(
+                params.model.clone(),
+                params.prompt.clone(),
+            );
+            request.n = params.n.map(Some);
+            request.quality = params.quality.map(Some);
+            request.response_format = params.response_format.map(Some);
+            request.size = params.size.map(Some);
+            request.style = params.style.map(Some);
+            request.user = params.user.map(Some);
 
-        images_api::images_create_image(&self.gen_config(), request)
-            .await
-            .map_err(map_error)
+            images_api::images_create_image(&self.gen_config(), request)
+                .await
+                .map_err(map_error)
+        })
+        .await
     }
 
     // ----- Audio -----
@@ -533,28 +655,31 @@ impl Otari {
     /// returns the response body bytes. Non-2xx responses map through the shared
     /// error table.
     pub async fn speech(&self, params: SpeechParams) -> Result<bytes::Bytes> {
-        let mut body = serde_json::json!({
-            "model": params.model,
-            "input": params.input,
-            "voice": params.voice,
-        });
-        let obj = body.as_object_mut().expect("body is an object");
-        if let Some(response_format) = params.response_format {
-            obj.insert("response_format".to_string(), response_format.into());
-        }
-        if let Some(speed) = params.speed {
-            obj.insert("speed".to_string(), speed.into());
-        }
-        if let Some(instructions) = params.instructions {
-            obj.insert("instructions".to_string(), instructions.into());
-        }
-        if let Some(user) = params.user {
-            obj.insert("user".to_string(), user.into());
-        }
+        self.bounded(async {
+            let mut body = serde_json::json!({
+                "model": params.model,
+                "input": params.input,
+                "voice": params.voice,
+            });
+            let obj = body.as_object_mut().expect("body is an object");
+            if let Some(response_format) = params.response_format {
+                obj.insert("response_format".to_string(), response_format.into());
+            }
+            if let Some(speed) = params.speed {
+                obj.insert("speed".to_string(), speed.into());
+            }
+            if let Some(instructions) = params.instructions {
+                obj.insert("instructions".to_string(), instructions.into());
+            }
+            if let Some(user) = params.user {
+                obj.insert("user".to_string(), user.into());
+            }
 
-        let request = self.client.post(self.api_url("/audio/speech")).json(&body);
-        let response = self.send_raw(request).await?;
-        response.bytes().await.map_err(OtariError::from)
+            let request = self.client.post(self.api_url("/audio/speech")).json(&body);
+            let response = self.send_raw(request).await?;
+            response.bytes().await.map_err(OtariError::from)
+        })
+        .await
     }
 
     /// Transcribe audio to text (`POST /api/v1/audio/transcriptions`).
@@ -570,53 +695,56 @@ impl Otari {
     /// `json` / `verbose_json`), or `text` for the plain `text` / `srt` / `vtt`
     /// formats (the gateway returns those as `text/plain`).
     pub async fn transcription(&self, params: TranscriptionParams) -> Result<TranscriptionResult> {
-        let file_part = reqwest::multipart::Part::bytes(params.file).file_name(params.filename);
-        let mut form = reqwest::multipart::Form::new()
-            .text("model", params.model)
-            .part("file", file_part);
-        if let Some(language) = params.language {
-            form = form.text("language", language);
-        }
-        if let Some(prompt) = params.prompt {
-            form = form.text("prompt", prompt);
-        }
-        if let Some(response_format) = params.response_format {
-            form = form.text("response_format", response_format);
-        }
-        if let Some(temperature) = params.temperature {
-            form = form.text("temperature", temperature.to_string());
-        }
-        if let Some(user) = params.user {
-            form = form.text("user", user);
-        }
+        self.bounded(async {
+            let file_part = reqwest::multipart::Part::bytes(params.file).file_name(params.filename);
+            let mut form = reqwest::multipart::Form::new()
+                .text("model", params.model)
+                .part("file", file_part);
+            if let Some(language) = params.language {
+                form = form.text("language", language);
+            }
+            if let Some(prompt) = params.prompt {
+                form = form.text("prompt", prompt);
+            }
+            if let Some(response_format) = params.response_format {
+                form = form.text("response_format", response_format);
+            }
+            if let Some(temperature) = params.temperature {
+                form = form.text("temperature", temperature.to_string());
+            }
+            if let Some(user) = params.user {
+                form = form.text("user", user);
+            }
 
-        let request = self
-            .client
-            .post(self.api_url("/audio/transcriptions"))
-            .multipart(form);
-        let response = self.send_raw(request).await?;
+            let request = self
+                .client
+                .post(self.api_url("/audio/transcriptions"))
+                .multipart(form);
+            let response = self.send_raw(request).await?;
 
-        let is_json = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|ct| ct.contains("application/json"));
+            let is_json = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|ct| ct.contains("application/json"));
 
-        let bytes = response.bytes().await?;
-        if is_json {
-            let json =
-                serde_json::from_slice::<serde_json::Value>(&bytes).map_err(OtariError::from)?;
-            Ok(TranscriptionResult {
-                json: Some(json),
-                text: None,
-            })
-        } else {
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            Ok(TranscriptionResult {
-                json: None,
-                text: Some(text),
-            })
-        }
+            let bytes = response.bytes().await?;
+            if is_json {
+                let json = serde_json::from_slice::<serde_json::Value>(&bytes)
+                    .map_err(OtariError::from)?;
+                Ok(TranscriptionResult {
+                    json: Some(json),
+                    text: None,
+                })
+            } else {
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                Ok(TranscriptionResult {
+                    json: None,
+                    text: Some(text),
+                })
+            }
+        })
+        .await
     }
 
     /// Send a pre-built raw request, mapping non-2xx responses through the
@@ -763,10 +891,13 @@ impl Otari {
         &self,
         provider: Option<&str>,
     ) -> Result<Vec<gen_models::ModelObject>> {
-        models_api::models_list_models(&self.gen_config(), provider, None)
-            .await
-            .map(|resp| resp.data)
-            .map_err(map_error)
+        self.bounded(async {
+            models_api::models_list_models(&self.gen_config(), provider, None)
+                .await
+                .map(|resp| resp.data)
+                .map_err(map_error)
+        })
+        .await
     }
 
     /// Deserialize the successful JSON response as `R`. Use `serde_json::Value`
@@ -776,8 +907,11 @@ impl Otari {
         route: &str,
         body: &serde_json::Value,
     ) -> Result<R> {
-        let response = self.post_json(route, body).await?;
-        decode_typed(response).await
+        self.bounded(async {
+            let response = self.post_json(route, body).await?;
+            decode_typed(response).await
+        })
+        .await
     }
 
     /// POST JSON and map non-2xx responses through the shared error table.
@@ -844,10 +978,9 @@ impl Otari {
         kind: RawStreamKind,
     ) -> Result<crate::types::RawValueStream> {
         let response = self.open_raw_stream(route, body).await?;
-        Ok(models::stream::raw_value_stream_for(
-            decode_events(response),
-            kind,
-        ))
+        let idle = self.idle_watch();
+        let stream = models::stream::raw_value_stream_for(decode_events(response, &idle), kind);
+        Ok(idle.wrap(stream))
     }
 
     async fn open_raw_stream(
@@ -872,34 +1005,43 @@ impl Otari {
         &self,
         request: reqwest::RequestBuilder,
     ) -> Result<reqwest::Response> {
-        let response = request.header("Accept", "text/event-stream").send().await?;
-
-        let status = response.status().as_u16();
-        if !(200..300).contains(&status) {
-            return Err(convert_error(response).await);
-        }
-
-        // A success status is not enough. A proxy or a misrouted gateway can
-        // answer 200 with JSON or HTML, which decodes to an event stream that
-        // never yields a frame, so the caller would see an empty completion
-        // rather than a failure.
-        let media_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(';').next())
-            .map(str::trim)
-            .unwrap_or_default();
-        if !media_type.eq_ignore_ascii_case("text/event-stream") {
-            return Err(OtariError::Streaming {
-                provider: "otari".into(),
-                message: format!("Expected a text/event-stream response, got '{media_type}'")
-                    .into(),
-            });
-        }
-
-        Ok(response)
+        let limits = self.limits();
+        limits
+            .run(TimeoutPhase::Headers, limits.headers, async {
+                let response = request.header("Accept", "text/event-stream").send().await?;
+                check_event_stream(response).await
+            })
+            .await
     }
+}
+
+/// Map a non-2xx stream response through the shared error table and check
+/// the media type before the body is read.
+async fn check_event_stream(response: reqwest::Response) -> Result<reqwest::Response> {
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(convert_error(response).await);
+    }
+
+    // A success status is not enough. A proxy or a misrouted gateway can
+    // answer 200 with JSON or HTML, which decodes to an event stream that
+    // never yields a frame, so the caller would see an empty completion
+    // rather than a failure.
+    let media_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .unwrap_or_default();
+    if !media_type.eq_ignore_ascii_case("text/event-stream") {
+        return Err(OtariError::Streaming {
+            provider: "otari".into(),
+            message: format!("Expected a text/event-stream response, got '{media_type}'").into(),
+        });
+    }
+
+    Ok(response)
 }
 
 async fn decode_completion(response: reqwest::Response) -> Result<ChatCompletion> {
@@ -911,8 +1053,9 @@ async fn decode_typed<R: serde::de::DeserializeOwned>(response: reqwest::Respons
     serde_json::from_slice(&bytes).map_err(OtariError::from)
 }
 
-fn decode_events(response: reqwest::Response) -> models::stream::EventStream {
-    Box::pin(response.bytes_stream().eventsource())
+/// Decode a response body as SSE events, under the idle limit of `idle`.
+fn decode_events(response: reqwest::Response, idle: &IdleWatch) -> models::stream::EventStream {
+    Box::pin(idle.body(response.bytes_stream()).eventsource())
 }
 
 /// Resolve auth mode and build the appropriate HTTP headers.

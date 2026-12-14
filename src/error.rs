@@ -4,7 +4,10 @@
 //! errors to common error types.
 
 use std::borrow::Cow;
+use std::time::Duration;
 use thiserror::Error;
+
+use crate::timeout::TimeoutPhase;
 
 pub type ErrorStr = Cow<'static, str>;
 
@@ -128,8 +131,30 @@ pub enum OtariError {
     Serialization(#[from] serde_json::Error),
 
     /// HTTP error - a network or HTTP error occurred.
+    ///
+    /// A timeout the SDK did not configure (for example one set on a
+    /// `reqwest::Client` passed to the control-plane escape hatch) stays here,
+    /// with [`reqwest::Error::is_timeout`] true.
     #[error("HTTP error: {0}")]
     Http(#[from] reqwest::Error),
+
+    /// Timeout - a limit set with [`crate::Otari::with_timeouts`] expired
+    /// before the call finished.
+    ///
+    /// This is the SDK's own limit. A gateway HTTP 504 is reported as a
+    /// [`OtariError::Provider`] error instead, and a caller's
+    /// `tokio::time::timeout` yields its own `Elapsed`.
+    #[error("Request timed out: {phase} limit{} expired", fmt_after(*.after))]
+    Timeout {
+        /// Which limit expired.
+        phase: TimeoutPhase,
+        /// The configured limit, or `None` when it is not known.
+        after: Option<Duration>,
+    },
+}
+
+fn fmt_after(after: Option<Duration>) -> String {
+    after.map_or_else(String::new, |d| format!(" of {d:?}"))
 }
 
 /// Structured details of a gateway HTTP error.
