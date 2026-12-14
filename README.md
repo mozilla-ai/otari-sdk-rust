@@ -29,14 +29,16 @@ The `otari` crate talks to an Otari gateway in either of its two deployments:
 
 The same code works against both; only the environment changes.
 
-## Requirements
+## Requirements and installation
+
+### Requirements
 
 - Rust 1.85 or newer
 - An async runtime; the examples use [tokio](https://tokio.rs)
 - An API key for the hosted platform, or a running self-hosted gateway and one
   of its API keys
 
-## Installation
+### Installation
 
 ```bash
 cargo add otari
@@ -894,7 +896,9 @@ redirect may name another host. A redirect from the gateway fails with
 `OtariError::Http(e)` where `e.is_redirect()` is true; set the base URL to the
 address the gateway answers on.
 
-## Otari documentation and other SDKs
+## Reference and contributing
+
+### Otari documentation and other SDKs
 
 - [Otari docs](https://github.com/mozilla-ai/otari/blob/main/docs/index.md): the gateway, the platform and its concepts
 - [Hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/quickstart.md) and [self-hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/self-hosted-quickstart.md)
@@ -903,7 +907,7 @@ address the gateway answers on.
 - [Python SDK](https://github.com/mozilla-ai/otari-sdk-python), [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts) and [Go SDK](https://github.com/mozilla-ai/otari-sdk-go)
 - [API documentation for this crate](https://docs.rs/otari) on docs.rs
 
-## Development
+### Development
 
 ```bash
 # Build
@@ -924,10 +928,10 @@ cargo doc --all-features --no-deps --open
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full test matrix.
 
-## Contributing
+### Contributing
 
 We welcome contributions from developers of all skill levels! Please see our [Contributing Guide](CONTRIBUTING.md) or open an issue to discuss changes.
 
-## License
+### License
 
 This project is licensed under the Apache License 2.0. See the [LICENSE](LICENSE) file for details.
