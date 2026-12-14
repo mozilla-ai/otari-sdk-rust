@@ -148,7 +148,7 @@ pub mod types;
 pub use api::{completion, completion_stream, rerank, CompletionOptions, RerankOptions};
 pub use client::{Otari, OtariResponse, WithResponseMetadata};
 pub use config::Config;
-pub use error::{OtariError, Result};
+pub use error::{GatewayErrorDetails, OtariError, Result};
 pub use types::{
     Batch, BatchRequestCounts, BatchRequestItem, BatchResult, BatchResultError, BatchResultItem,
     BatchStatus, ChatCompletion, ChatCompletionChunk, ChatCompletionMessage, Choice, ChoiceDelta,

@@ -434,9 +434,35 @@ match completion(model, messages, options).await {
     Err(OtariError::Authentication { provider, message }) => {
         eprintln!("Auth failed for {}: {}", provider, message);
     }
-    Err(e) => eprintln!("Error: {}", e),
+    Err(OtariError::BudgetExceeded(details)) => {
+        eprintln!(
+            "Budget exceeded ({:?}), retry after {:?}",
+            details.budget_scope, details.retry_after
+        );
+    }
+    Err(e) => eprintln!("Error: {} (request ID {:?})", e, e.request_id()),
 }
 ```
+
+When the gateway sends a machine-readable error code (the `Otari-Error-Code`
+header or a `code` field in the body), the SDK classifies the error by that code
+before falling back to the HTTP status:
+
+- `OtariError::BudgetExceeded`: `budget_exceeded`.
+- `OtariError::PermissionDenied`: policy refusals such as `model_not_allowed`,
+  `user_blocked` or `guardrail_violation`. These are not authentication failures.
+- `OtariError::ProviderSetup`: setup the operator must fix, such as
+  `provider_not_configured` or `provider_credential_rejected`, and any HTTP 424.
+- `rate_limited`, `insufficient_funds`, `invalid_model` and
+  `context_length_exceeded` map to the existing `RateLimit`, `Provider`,
+  `ModelNotFound` and `ContextLengthExceeded` variants.
+
+A 401 or 403 without a recognized code is still `OtariError::Authentication`.
+The three new variants carry a `GatewayErrorDetails` with the status, code,
+message, `Otari-Request-ID`, `Retry-After` and `Otari-Budget-Scope` values. The
+`status()`, `gateway_code()` and `request_id()` accessors return them; they
+return `None` for the older variants, whose fields are unchanged for
+compatibility.
 
 The SDK never follows a redirect, because the request carries credentials and a
 redirect may name another host. A redirect from the gateway fails with

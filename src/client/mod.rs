@@ -27,7 +27,10 @@ use reqwest::Client;
 use serde::Deserialize;
 
 use crate::config::Config;
-use crate::core::{make_configuration, map_error, map_response};
+use crate::core::{
+    append_attempt, append_retry, make_configuration, map_error, map_known_code, map_response,
+    resolve_code, ErrorContext,
+};
 use crate::error::{OtariError, Result};
 use crate::types::{
     Batch, BatchResult, ChatCompletion, CompletionParams, CompletionStream, CreateBatchParams,
@@ -618,23 +621,9 @@ impl Otari {
             return Ok(response);
         }
 
-        let attempt_id = response
-            .headers()
-            .get(ATTEMPT_ID_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .map(String::from);
-        let retry_after = response
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok())
-            .map(String::from);
+        let ctx = ErrorContext::from_headers(response.headers());
         let text = response.text().await.unwrap_or_default();
-        Err(map_response(
-            status,
-            &text,
-            attempt_id.as_deref(),
-            retry_after.as_deref(),
-        ))
+        Err(map_response(status, &text, &ctx))
     }
 
     // ----- Generated-core typed endpoints -----
@@ -789,25 +778,10 @@ impl Otari {
             .await?;
 
         let status = response.status().as_u16();
-        let attempt_id = response
-            .headers()
-            .get(ATTEMPT_ID_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .map(String::from);
-        let retry_after = response
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok())
-            .map(String::from);
-
         if !(200..300).contains(&status) {
+            let ctx = ErrorContext::from_headers(response.headers());
             let text = response.text().await.unwrap_or_default();
-            return Err(crate::core::map_response(
-                status,
-                &text,
-                attempt_id.as_deref(),
-                retry_after.as_deref(),
-            ));
+            return Err(map_response(status, &text, &ctx));
         }
 
         Ok(response)
@@ -980,19 +954,12 @@ fn resolve_auth(
 /// Convert an HTTP error response to a typed `OtariError`.
 ///
 /// Extracts `otari-attempt-id` and `retry-after` headers and includes
-/// them in the error message for debugging.
+/// them in the error message for debugging. A recognized gateway error code
+/// (`Otari-Error-Code` header or body `code`) takes precedence over the status
+/// table; see [`crate::core::map_known_code`].
 async fn convert_error(response: reqwest::Response) -> OtariError {
     let status = response.status().as_u16();
-    let attempt_id = response
-        .headers()
-        .get(ATTEMPT_ID_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(String::from);
-    let retry_after = response
-        .headers()
-        .get("retry-after")
-        .and_then(|v| v.to_str().ok())
-        .map(String::from);
+    let ctx = ErrorContext::from_headers(response.headers());
 
     let body = response.text().await.unwrap_or_default();
 
@@ -1004,10 +971,7 @@ async fn convert_error(response: reqwest::Response) -> OtariError {
         }
     });
 
-    let detail = match &attempt_id {
-        Some(id) => format!("{message} (attempt_id={id})"),
-        None => message,
-    };
+    let detail = append_attempt(message, ctx.attempt_id.as_deref());
 
     // Detect the locked "unsupported moderation" phrasing emitted by the
     // gateway and map it to a typed `Unsupported` error. The substring
@@ -1026,10 +990,12 @@ async fn convert_error(response: reqwest::Response) -> OtariError {
         return OtariError::unsupported_dynamic(provider, operation);
     }
 
-    let detail_with_retry = match &retry_after {
-        Some(ra) => format!("{detail} (retry_after={ra})"),
-        None => detail,
-    };
+    let code = resolve_code(ctx.error_code.as_deref(), &body);
+    if let Some(error) = map_known_code(status, code.as_deref(), &detail, &ctx) {
+        return error;
+    }
+
+    let detail_with_retry = append_retry(&detail, ctx.retry_after.as_deref());
 
     match status {
         401 | 403 => OtariError::authentication(detail_with_retry),
