@@ -167,7 +167,6 @@ pub mod provider_endpoints_api;
 pub mod provider_keys_api;
 pub mod providers_api;
 pub mod rate_limits_api;
-pub mod receipts_api;
 pub mod rerank_api;
 pub mod responses_api;
 pub mod routing_api;
