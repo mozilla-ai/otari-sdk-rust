@@ -48,7 +48,7 @@ pub use response_metadata::{OtariResponse, WithResponseMetadata};
 
 use models::request::GatewayRequest;
 use models::response::GatewayResponse;
-use models::stream::GatewayStream;
+use models::stream::{GatewayStream, RawStreamKind};
 
 const OTARI_HEADER_NAME: &str = "Otari-Key";
 
@@ -300,6 +300,9 @@ impl Otari {
     /// If the connection closes cleanly before the `[DONE]` sentinel and no
     /// choice has reported a `finish_reason`, the stream ends with an
     /// [`OtariError::Streaming`] item, because the completion was truncated.
+    /// A gateway error event also ends the stream with one
+    /// [`OtariError::Streaming`] item, and with `include_usage` the final
+    /// chunk carries the token usage and no choices.
     pub async fn completion_stream(&self, params: CompletionParams) -> Result<CompletionStream> {
         let (response, model) = self.open_completion_stream(params).await?;
         GatewayStream::new(decode_events(response), model).try_into()
@@ -793,11 +796,17 @@ impl Otari {
     /// `eventsource-stream` shim as [`Self::completion_stream`], yielding the
     /// raw parsed event values (the responses event stream has no single typed
     /// chunk model). `body` should NOT set `stream`; it is forced on here.
+    ///
+    /// The stream ends after `response.completed`, `response.incomplete` or
+    /// `response.failed` (which is yielded like any other event) or on
+    /// `[DONE]`. An error event ends it with one [`OtariError::Streaming`]
+    /// item, and so does a body that closes before a terminal event.
     pub async fn response_stream(
         &self,
         body: serde_json::Value,
     ) -> Result<crate::types::RawValueStream> {
-        self.raw_stream("/responses", body).await
+        self.raw_stream("/responses", body, RawStreamKind::Responses)
+            .await
     }
 
     /// Stream an Anthropic-style `/messages` response as raw JSON events.
@@ -805,11 +814,16 @@ impl Otari {
     /// Like [`Self::response_stream`], this uses the `eventsource-stream` shim
     /// and yields raw parsed event values (the messages event stream has no
     /// single typed chunk model). `body` must include `max_tokens`.
+    ///
+    /// The stream ends after `message_stop`; `ping` keepalives are skipped. An
+    /// error event ends it with one [`OtariError::Streaming`] item, and so
+    /// does a body that closes before `message_stop`.
     pub async fn message_stream(
         &self,
         body: serde_json::Value,
     ) -> Result<crate::types::RawValueStream> {
-        self.raw_stream("/messages", body).await
+        self.raw_stream("/messages", body, RawStreamKind::Messages)
+            .await
     }
 
     /// Open a raw SSE stream against the gateway route `route` (a path below
@@ -818,9 +832,13 @@ impl Otari {
         &self,
         route: &str,
         body: serde_json::Value,
+        kind: RawStreamKind,
     ) -> Result<crate::types::RawValueStream> {
         let response = self.open_raw_stream(route, body).await?;
-        Ok(models::stream::raw_value_stream(decode_events(response)))
+        Ok(models::stream::raw_value_stream_for(
+            decode_events(response),
+            kind,
+        ))
     }
 
     async fn open_raw_stream(
