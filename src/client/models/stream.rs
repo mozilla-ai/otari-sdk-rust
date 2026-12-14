@@ -15,11 +15,20 @@
 //! drops the response body, and so does dropping the stream early. Error
 //! messages never include the raw event payload.
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
 use eventsource_stream::{Event, EventStreamError};
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::Value;
+use tokio::time::{Instant, Sleep};
 
+use crate::timeout::{timeout, TimeoutPhase};
 use crate::types::{
     ChatCompletionChunk, ChoiceDelta, ChunkChoice, CompletionStream, CompletionUsage,
     FunctionDelta, Reasoning, ToolCallDelta,
@@ -202,6 +211,114 @@ fn transport_error(e: EventStreamError<reqwest::Error>) -> OtariError {
         EventStreamError::Transport(e) => streaming(e.without_url().to_string()),
         EventStreamError::Utf8(_) => streaming("stream body is not valid UTF-8"),
         EventStreamError::Parser(_) => streaming("stream body is not a valid event stream"),
+    }
+}
+
+/// Ends a body stream once no item has arrived for `after`, and records that
+/// it did so in `fired`. Every item resets the timer, so keepalive bytes count
+/// as activity even though the SSE decoder drops them. Ending the stream drops
+/// the body, which closes the connection.
+pub(crate) struct IdleBody<S> {
+    inner: Option<S>,
+    sleep: Pin<Box<Sleep>>,
+    after: Duration,
+    fired: Arc<AtomicBool>,
+}
+
+impl<S> IdleBody<S> {
+    pub(crate) fn new(inner: S, after: Duration, fired: Arc<AtomicBool>) -> Self {
+        Self {
+            inner: Some(inner),
+            sleep: Box::pin(tokio::time::sleep(after)),
+            after,
+            fired,
+        }
+    }
+}
+
+impl<S: Stream + Unpin> Stream for IdleBody<S> {
+    type Item = S::Item;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<S::Item>> {
+        let this = &mut *self;
+        let Some(inner) = this.inner.as_mut() else {
+            return Poll::Ready(None);
+        };
+        match inner.poll_next_unpin(cx) {
+            Poll::Ready(Some(item)) => {
+                let deadline = Instant::now() + this.after;
+                this.sleep.as_mut().reset(deadline);
+                Poll::Ready(Some(item))
+            }
+            Poll::Ready(None) => {
+                this.inner = None;
+                Poll::Ready(None)
+            }
+            Poll::Pending => {
+                if this.sleep.as_mut().poll(cx).is_ready() {
+                    this.fired.store(true, Ordering::Release);
+                    this.inner = None;
+                    return Poll::Ready(None);
+                }
+                Poll::Pending
+            }
+        }
+    }
+}
+
+/// The idle limit of one stream: whether its [`IdleBody`] cut the body off.
+#[derive(Clone, Default)]
+pub(crate) struct IdleWatch {
+    state: Option<(Duration, Arc<AtomicBool>)>,
+}
+
+impl IdleWatch {
+    /// A watch for an idle limit of `after`, or a no-op watch for `None`.
+    pub(crate) fn new(after: Option<Duration>) -> Self {
+        Self {
+            state: after.map(|after| (after, Arc::new(AtomicBool::new(false)))),
+        }
+    }
+
+    /// Bound `body` by the idle limit, if any.
+    pub(crate) fn body<S>(&self, body: S) -> Pin<Box<dyn Stream<Item = S::Item> + Send>>
+    where
+        S: Stream + Send + 'static,
+    {
+        let body = Box::pin(body);
+        match &self.state {
+            Some((after, fired)) => Box::pin(IdleBody::new(body, *after, Arc::clone(fired))),
+            None => body,
+        }
+    }
+
+    /// Report the end of `stream` as [`OtariError::Timeout`] when the idle
+    /// limit caused it. Whatever the decoder made of the cut-off body (a
+    /// clean end or a truncation error) is replaced by one timeout error.
+    pub(crate) fn wrap<T: Send + 'static>(
+        &self,
+        stream: Pin<Box<dyn Stream<Item = Result<T, OtariError>> + Send>>,
+    ) -> Pin<Box<dyn Stream<Item = Result<T, OtariError>> + Send>> {
+        let Some((after, fired)) = self.state.clone() else {
+            return stream;
+        };
+        let wrapped = futures::stream::unfold(Some(stream), move |stream| {
+            let fired = Arc::clone(&fired);
+            async move {
+                let mut stream = stream?;
+                let item = stream.next().await;
+                let cut_off = fired.load(Ordering::Acquire);
+                match item {
+                    Some(Ok(value)) => Some((Ok(value), Some(stream))),
+                    None | Some(Err(_)) if cut_off => {
+                        Some((Err(timeout(TimeoutPhase::Idle, after)), None))
+                    }
+                    Some(Err(e)) => Some((Err(e), None)),
+                    None => None,
+                }
+            }
+        });
+        Box::pin(wrapped)
     }
 }
 

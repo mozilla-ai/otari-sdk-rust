@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::models::response::GatewayResponse;
-use super::models::stream::EventStream;
+use super::models::stream::{EventStream, IdleWatch};
 use super::{
     decode_completion, decode_events, decode_typed, gen_models, models, GatewayStream, Otari,
     RawStreamKind,
@@ -54,10 +54,14 @@ impl<'a> WithResponseMetadata<'a> {
         &self,
         params: CompletionParams,
     ) -> Result<OtariResponse<ChatCompletion>> {
-        let response = self.client.post_completion(params).await?;
-        let request_id = request_id(&response);
-        let data = decode_completion(response).await?;
-        Ok(OtariResponse { data, request_id })
+        self.client
+            .bounded(async {
+                let response = self.client.post_completion(params).await?;
+                let request_id = request_id(&response);
+                let data = decode_completion(response).await?;
+                Ok(OtariResponse { data, request_id })
+            })
+            .await
     }
 
     /// Call [`Otari::completion_stream`] with response metadata.
@@ -67,8 +71,12 @@ impl<'a> WithResponseMetadata<'a> {
     ) -> Result<OtariResponse<CompletionStream>> {
         let (response, model) = self.client.open_completion_stream(params).await?;
         let request_id = request_id(&response);
-        let data = GatewayStream::new(decode_events(response), model).try_into()?;
-        Ok(OtariResponse { data, request_id })
+        let idle = self.client.idle_watch();
+        let data = GatewayStream::new(decode_events(response, &idle), model).try_into()?;
+        Ok(OtariResponse {
+            data: idle.wrap(data),
+            request_id,
+        })
     }
 
     /// Call [`Otari::chat`] with response metadata.
@@ -103,10 +111,14 @@ impl<'a> WithResponseMetadata<'a> {
         route: &str,
         body: &Value,
     ) -> Result<OtariResponse<R>> {
-        let response = self.client.post_json(route, body).await?;
-        let request_id = request_id(&response);
-        let data = decode_typed(response).await?;
-        Ok(OtariResponse { data, request_id })
+        self.client
+            .bounded(async {
+                let response = self.client.post_json(route, body).await?;
+                let request_id = request_id(&response);
+                let data = decode_typed(response).await?;
+                Ok(OtariResponse { data, request_id })
+            })
+            .await
     }
 
     async fn raw_stream(
@@ -117,8 +129,12 @@ impl<'a> WithResponseMetadata<'a> {
     ) -> Result<OtariResponse<RawValueStream>> {
         let response = self.client.open_raw_stream(route, body).await?;
         let request_id = request_id(&response);
-        let data = models::stream::raw_value_stream_for(decode_events(response), kind);
-        Ok(OtariResponse { data, request_id })
+        let idle = self.client.idle_watch();
+        let data = models::stream::raw_value_stream_for(decode_events(response, &idle), kind);
+        Ok(OtariResponse {
+            data: idle.wrap(data),
+            request_id,
+        })
     }
 }
 
@@ -314,9 +330,13 @@ impl<'a> WithDiagnostics<'a> {
         &self,
         params: CompletionParams,
     ) -> Result<(ChatCompletion, ResponseMetadata)> {
-        let response = self.client.post_completion(params).await?;
-        let (gateway, metadata) = decode_with_metadata::<GatewayResponse>(response).await?;
-        Ok((gateway.into(), metadata))
+        self.client
+            .bounded(async {
+                let response = self.client.post_completion(params).await?;
+                let (gateway, metadata) = decode_with_metadata::<GatewayResponse>(response).await?;
+                Ok((gateway.into(), metadata))
+            })
+            .await
     }
 
     /// Call [`Otari::chat`] with response metadata.
@@ -345,9 +365,10 @@ impl<'a> WithDiagnostics<'a> {
         params: CompletionParams,
     ) -> Result<StreamWithMetadata<CompletionStream>> {
         let (response, model) = self.client.open_completion_stream(params).await?;
-        let (events, metadata, cost) = metered_events(response, CostEvent::ChatChunk);
+        let idle = self.client.idle_watch();
+        let (events, metadata, cost) = metered_events(response, CostEvent::ChatChunk, &idle);
         let stream = GatewayStream::new(events, model).try_into()?;
-        Ok(StreamWithMetadata::new(stream, metadata, cost))
+        Ok(StreamWithMetadata::new(idle.wrap(stream), metadata, cost))
     }
 
     /// Call [`Otari::response_stream`] with response metadata.
@@ -371,8 +392,12 @@ impl<'a> WithDiagnostics<'a> {
         route: &str,
         body: &Value,
     ) -> Result<(R, ResponseMetadata)> {
-        let response = self.client.post_json(route, body).await?;
-        decode_with_metadata(response).await
+        self.client
+            .bounded(async {
+                let response = self.client.post_json(route, body).await?;
+                decode_with_metadata(response).await
+            })
+            .await
     }
 
     async fn raw_stream(
@@ -382,9 +407,10 @@ impl<'a> WithDiagnostics<'a> {
         kind: CostEvent,
     ) -> Result<StreamWithMetadata<RawValueStream>> {
         let response = self.client.open_raw_stream(route, body).await?;
-        let (events, metadata, cost) = metered_events(response, kind);
+        let idle = self.client.idle_watch();
+        let (events, metadata, cost) = metered_events(response, kind, &idle);
         let stream = models::stream::raw_value_stream_for(events, kind.stream_kind());
-        Ok(StreamWithMetadata::new(stream, metadata, cost))
+        Ok(StreamWithMetadata::new(idle.wrap(stream), metadata, cost))
     }
 }
 
@@ -523,11 +549,12 @@ impl CostEvent {
 fn metered_events(
     response: reqwest::Response,
     kind: CostEvent,
+    idle: &IdleWatch,
 ) -> (EventStream, ResponseMetadata, Arc<Mutex<InlineCost>>) {
     let metadata = ResponseMetadata::from_headers(response.headers());
     let cost = Arc::new(Mutex::new(InlineCost::NotReported));
     let sink = Arc::clone(&cost);
-    let events = decode_events(response).inspect(move |event| {
+    let events = decode_events(response, idle).inspect(move |event| {
         let Ok(event) = event else {
             *lock(&sink) = InlineCost::NotReported;
             return;

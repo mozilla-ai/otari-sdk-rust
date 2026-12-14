@@ -142,6 +142,7 @@ pub mod config;
 pub mod control_plane;
 mod core;
 pub mod error;
+pub mod timeout;
 pub mod types;
 
 // Re-export main types for convenience
@@ -152,6 +153,7 @@ pub use client::{
 };
 pub use config::Config;
 pub use error::{GatewayErrorDetails, OtariError, Result};
+pub use timeout::{Timeout, TimeoutPhase, Timeouts};
 pub use types::{
     Batch, BatchRequestCounts, BatchRequestItem, BatchResult, BatchResultError, BatchResultItem,
     BatchStatus, ChatCompletion, ChatCompletionChunk, ChatCompletionMessage, Choice, ChoiceDelta,
