@@ -28,8 +28,8 @@ use serde::Deserialize;
 
 use crate::config::Config;
 use crate::core::{
-    append_attempt, append_retry, make_configuration, map_error, map_known_code, map_response,
-    resolve_code, ErrorContext,
+    append_attempt, append_retry, make_configuration, map_error, map_keyed, map_known_code,
+    map_response, resolve_code, ErrorContext,
 };
 use crate::error::{OtariError, Result};
 use crate::timeout::{Limits, TimeoutPhase, Timeouts};
@@ -43,7 +43,10 @@ use crate::_client::apis::{images_api, models_api};
 use crate::_client::models as gen_models;
 
 pub mod models;
+mod options;
 mod response_metadata;
+
+pub use options::RequestOptions;
 
 pub use response_metadata::{
     InlineCost, OtariResponse, ResponseMetadata, StreamWithMetadata, WithDiagnostics,
@@ -373,26 +376,45 @@ impl Otari {
 
     /// Create a chat completion.
     pub async fn completion(&self, params: CompletionParams) -> Result<ChatCompletion> {
+        self.completion_with_options(params, RequestOptions::new())
+            .await
+    }
+
+    /// Create a chat completion with per-call [`RequestOptions`], such as an
+    /// idempotency key.
+    ///
+    /// # Errors
+    ///
+    /// [`OtariError::InvalidRequest`] before any request is sent when the key
+    /// breaks the rules on [`RequestOptions::idempotency_key`], and
+    /// [`OtariError::IdempotencyInFlight`] when the gateway is still running
+    /// the first request with the same key. The SDK never retries.
+    pub async fn completion_with_options(
+        &self,
+        params: CompletionParams,
+        options: RequestOptions,
+    ) -> Result<ChatCompletion> {
         self.bounded(async {
-            let response = self.post_completion(params).await?;
+            let response = self.post_completion(params, &options).await?;
             decode_completion(response).await
         })
         .await
     }
 
-    async fn post_completion(&self, params: CompletionParams) -> Result<reqwest::Response> {
+    async fn post_completion(
+        &self,
+        params: CompletionParams,
+        options: &RequestOptions,
+    ) -> Result<reqwest::Response> {
         let body: GatewayRequest = params.try_into()?;
+        let request = self.client.post(self.api_url("/chat/completions"));
+        let (request, keyed) = options.apply(request)?;
 
-        let response = self
-            .client
-            .post(self.api_url("/chat/completions"))
-            .json(&body)
-            .send()
-            .await?;
+        let response = request.json(&body).send().await?;
 
         let status = response.status().as_u16();
         if status != 200 {
-            return Err(convert_error(response).await);
+            return Err(convert_error_keyed(response, keyed).await);
         }
 
         Ok(response)
@@ -798,6 +820,17 @@ impl Otari {
         self.post_typed("/chat/completions", &body).await
     }
 
+    /// [`Self::chat`] with per-call [`RequestOptions`], such as an idempotency
+    /// key. See [`Self::completion_with_options`] for the errors.
+    pub async fn chat_with_options(
+        &self,
+        body: serde_json::Value,
+        options: RequestOptions,
+    ) -> Result<gen_models::ChatCompletion> {
+        self.post_typed_with("/chat/completions", &body, &options)
+            .await
+    }
+
     /// Create a response via the OpenAI-style Responses API.
     ///
     /// The gateway's responses payload has no single typed model, so this
@@ -805,6 +838,16 @@ impl Otari {
     /// [`Self::response_stream`].
     pub async fn response(&self, body: serde_json::Value) -> Result<serde_json::Value> {
         self.post_typed("/responses", &body).await
+    }
+
+    /// [`Self::response`] with per-call [`RequestOptions`], such as an
+    /// idempotency key. See [`Self::completion_with_options`] for the errors.
+    pub async fn response_with_options(
+        &self,
+        body: serde_json::Value,
+        options: RequestOptions,
+    ) -> Result<serde_json::Value> {
+        self.post_typed_with("/responses", &body, &options).await
     }
 
     /// Create an Anthropic-style message via the gateway `/messages` endpoint.
@@ -824,6 +867,16 @@ impl Otari {
     /// an empty struct rather than a string).
     pub async fn message(&self, body: serde_json::Value) -> Result<serde_json::Value> {
         self.post_typed("/messages", &body).await
+    }
+
+    /// [`Self::message`] with per-call [`RequestOptions`], such as an
+    /// idempotency key. See [`Self::completion_with_options`] for the errors.
+    pub async fn message_with_options(
+        &self,
+        body: serde_json::Value,
+        options: RequestOptions,
+    ) -> Result<serde_json::Value> {
+        self.post_typed_with("/messages", &body, &options).await
     }
 
     /// Count input tokens for an Anthropic-style message request via the
@@ -907,25 +960,37 @@ impl Otari {
         route: &str,
         body: &serde_json::Value,
     ) -> Result<R> {
+        self.post_typed_with(route, body, &RequestOptions::new())
+            .await
+    }
+
+    async fn post_typed_with<R: serde::de::DeserializeOwned>(
+        &self,
+        route: &str,
+        body: &serde_json::Value,
+        options: &RequestOptions,
+    ) -> Result<R> {
         self.bounded(async {
-            let response = self.post_json(route, body).await?;
+            let response = self.post_json(route, body, options).await?;
             decode_typed(response).await
         })
         .await
     }
 
     /// POST JSON and map non-2xx responses through the shared error table.
-    async fn post_json(&self, route: &str, body: &serde_json::Value) -> Result<reqwest::Response> {
-        let response = self
-            .client
-            .post(self.api_url(route))
-            .json(body)
-            .send()
-            .await?;
+    async fn post_json(
+        &self,
+        route: &str,
+        body: &serde_json::Value,
+        options: &RequestOptions,
+    ) -> Result<reqwest::Response> {
+        let request = self.client.post(self.api_url(route));
+        let (request, keyed) = options.apply(request)?;
+        let response = request.json(body).send().await?;
 
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
-            let ctx = ErrorContext::from_headers(response.headers());
+            let ctx = ErrorContext::from_headers(response.headers()).keyed(keyed);
             let text = response.text().await.unwrap_or_default();
             return Err(map_response(status, &text, &ctx));
         }
@@ -1128,8 +1193,13 @@ fn resolve_auth(
 /// (`Otari-Error-Code` header or body `code`) takes precedence over the status
 /// table; see [`crate::core::map_known_code`].
 async fn convert_error(response: reqwest::Response) -> OtariError {
+    convert_error_keyed(response, false).await
+}
+
+/// [`convert_error`] for a request that may have sent an `Idempotency-Key`.
+async fn convert_error_keyed(response: reqwest::Response, keyed: bool) -> OtariError {
     let status = response.status().as_u16();
-    let ctx = ErrorContext::from_headers(response.headers());
+    let ctx = ErrorContext::from_headers(response.headers()).keyed(keyed);
 
     let body = response.text().await.unwrap_or_default();
 
@@ -1162,6 +1232,9 @@ async fn convert_error(response: reqwest::Response) -> OtariError {
 
     let code = resolve_code(ctx.error_code.as_deref(), &body);
     if let Some(error) = map_known_code(status, code.as_deref(), &detail, &ctx) {
+        return error;
+    }
+    if let Some(error) = map_keyed(status, code.as_deref(), &detail, &ctx) {
         return error;
     }
 

@@ -11,7 +11,7 @@ use super::models::response::GatewayResponse;
 use super::models::stream::{EventStream, IdleWatch};
 use super::{
     decode_completion, decode_events, decode_typed, gen_models, models, GatewayStream, Otari,
-    RawStreamKind,
+    RawStreamKind, RequestOptions,
 };
 use crate::error::{OtariError, Result};
 use crate::types::{ChatCompletion, CompletionParams, CompletionStream, RawValueStream};
@@ -23,6 +23,7 @@ const ATTEMPT_COUNT_HEADER: &str = "Otari-Attempt-Count";
 const FALLBACK_HEADER: &str = "Otari-Fallback";
 const DEPLOYMENT_PAID_HEADER: &str = "Otari-Deployment-Paid";
 const DURATION_MS_HEADER: &str = "Otari-Response-Duration-Ms";
+const IDEMPOTENT_REPLAYED_HEADER: &str = "Otari-Idempotent-Replayed";
 
 /// An inference payload or stream paired with metadata from its HTTP response.
 #[derive(Debug)]
@@ -54,9 +55,23 @@ impl<'a> WithResponseMetadata<'a> {
         &self,
         params: CompletionParams,
     ) -> Result<OtariResponse<ChatCompletion>> {
+        self.completion_with_options(params, RequestOptions::new())
+            .await
+    }
+
+    /// Call [`Otari::completion_with_options`] with response metadata.
+    ///
+    /// [`OtariResponse`] has no replay flag; use
+    /// [`WithDiagnostics::completion_with_options`] to see whether the gateway
+    /// replayed a stored answer.
+    pub async fn completion_with_options(
+        &self,
+        params: CompletionParams,
+        options: RequestOptions,
+    ) -> Result<OtariResponse<ChatCompletion>> {
         self.client
             .bounded(async {
-                let response = self.client.post_completion(params).await?;
+                let response = self.client.post_completion(params, &options).await?;
                 let request_id = request_id(&response);
                 let data = decode_completion(response).await?;
                 Ok(OtariResponse { data, request_id })
@@ -81,17 +96,45 @@ impl<'a> WithResponseMetadata<'a> {
 
     /// Call [`Otari::chat`] with response metadata.
     pub async fn chat(&self, body: Value) -> Result<OtariResponse<gen_models::ChatCompletion>> {
-        self.post_typed("/chat/completions", &body).await
+        self.chat_with_options(body, RequestOptions::new()).await
+    }
+
+    /// Call [`Otari::chat_with_options`] with response metadata.
+    pub async fn chat_with_options(
+        &self,
+        body: Value,
+        options: RequestOptions,
+    ) -> Result<OtariResponse<gen_models::ChatCompletion>> {
+        self.post_typed("/chat/completions", &body, &options).await
     }
 
     /// Call [`Otari::response`] with response metadata.
     pub async fn response(&self, body: Value) -> Result<OtariResponse<Value>> {
-        self.post_typed("/responses", &body).await
+        self.response_with_options(body, RequestOptions::new())
+            .await
+    }
+
+    /// Call [`Otari::response_with_options`] with response metadata.
+    pub async fn response_with_options(
+        &self,
+        body: Value,
+        options: RequestOptions,
+    ) -> Result<OtariResponse<Value>> {
+        self.post_typed("/responses", &body, &options).await
     }
 
     /// Call [`Otari::message`] with response metadata.
     pub async fn message(&self, body: Value) -> Result<OtariResponse<Value>> {
-        self.post_typed("/messages", &body).await
+        self.message_with_options(body, RequestOptions::new()).await
+    }
+
+    /// Call [`Otari::message_with_options`] with response metadata.
+    pub async fn message_with_options(
+        &self,
+        body: Value,
+        options: RequestOptions,
+    ) -> Result<OtariResponse<Value>> {
+        self.post_typed("/messages", &body, &options).await
     }
 
     /// Call [`Otari::response_stream`] with response metadata.
@@ -110,10 +153,11 @@ impl<'a> WithResponseMetadata<'a> {
         &self,
         route: &str,
         body: &Value,
+        options: &RequestOptions,
     ) -> Result<OtariResponse<R>> {
         self.client
             .bounded(async {
-                let response = self.client.post_json(route, body).await?;
+                let response = self.client.post_json(route, body, options).await?;
                 let request_id = request_id(&response);
                 let data = decode_typed(response).await?;
                 Ok(OtariResponse { data, request_id })
@@ -160,6 +204,7 @@ pub struct ResponseMetadata {
     fallback: Option<bool>,
     deployment_paid: Option<bool>,
     duration_ms: Option<u64>,
+    idempotent_replayed: bool,
     cost: InlineCost,
 }
 
@@ -174,6 +219,8 @@ impl ResponseMetadata {
             deployment_paid: header_str(headers, DEPLOYMENT_PAID_HEADER)
                 .and_then(|v| parse_bool(&v)),
             duration_ms: header_str(headers, DURATION_MS_HEADER).and_then(|v| v.parse().ok()),
+            idempotent_replayed: header_str(headers, IDEMPOTENT_REPLAYED_HEADER)
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
             cost: InlineCost::NotReported,
         }
     }
@@ -217,6 +264,18 @@ impl ResponseMetadata {
     /// stream, this is the time until the stream opened.
     pub const fn duration_ms(&self) -> Option<u64> {
         self.duration_ms
+    }
+
+    /// Whether the gateway answered with a stored response for this call's
+    /// idempotency key (`Otari-Idempotent-Replayed: true`) instead of running
+    /// it again. A replay calls no provider and bills nothing; its
+    /// [`Self::request_id`] and body are the original call's.
+    ///
+    /// `false` when the header is absent or holds anything but `true` (in any
+    /// case). A keyed retry that comes back `false` ran again, which happens
+    /// when the gateway has idempotency turned off.
+    pub const fn idempotent_replayed(&self) -> bool {
+        self.idempotent_replayed
     }
 
     /// The cost the gateway reported inline for this call.
@@ -330,9 +389,22 @@ impl<'a> WithDiagnostics<'a> {
         &self,
         params: CompletionParams,
     ) -> Result<(ChatCompletion, ResponseMetadata)> {
+        self.completion_with_options(params, RequestOptions::new())
+            .await
+    }
+
+    /// Call [`Otari::completion_with_options`] with response metadata.
+    ///
+    /// [`ResponseMetadata::idempotent_replayed`] tells whether the gateway
+    /// replayed a stored answer for the key.
+    pub async fn completion_with_options(
+        &self,
+        params: CompletionParams,
+        options: RequestOptions,
+    ) -> Result<(ChatCompletion, ResponseMetadata)> {
         self.client
             .bounded(async {
-                let response = self.client.post_completion(params).await?;
+                let response = self.client.post_completion(params, &options).await?;
                 let (gateway, metadata) = decode_with_metadata::<GatewayResponse>(response).await?;
                 Ok((gateway.into(), metadata))
             })
@@ -344,17 +416,45 @@ impl<'a> WithDiagnostics<'a> {
         &self,
         body: Value,
     ) -> Result<(gen_models::ChatCompletion, ResponseMetadata)> {
-        self.post_typed("/chat/completions", &body).await
+        self.chat_with_options(body, RequestOptions::new()).await
+    }
+
+    /// Call [`Otari::chat_with_options`] with response metadata.
+    pub async fn chat_with_options(
+        &self,
+        body: Value,
+        options: RequestOptions,
+    ) -> Result<(gen_models::ChatCompletion, ResponseMetadata)> {
+        self.post_typed("/chat/completions", &body, &options).await
     }
 
     /// Call [`Otari::response`] with response metadata.
     pub async fn response(&self, body: Value) -> Result<(Value, ResponseMetadata)> {
-        self.post_typed("/responses", &body).await
+        self.response_with_options(body, RequestOptions::new())
+            .await
+    }
+
+    /// Call [`Otari::response_with_options`] with response metadata.
+    pub async fn response_with_options(
+        &self,
+        body: Value,
+        options: RequestOptions,
+    ) -> Result<(Value, ResponseMetadata)> {
+        self.post_typed("/responses", &body, &options).await
     }
 
     /// Call [`Otari::message`] with response metadata.
     pub async fn message(&self, body: Value) -> Result<(Value, ResponseMetadata)> {
-        self.post_typed("/messages", &body).await
+        self.message_with_options(body, RequestOptions::new()).await
+    }
+
+    /// Call [`Otari::message_with_options`] with response metadata.
+    pub async fn message_with_options(
+        &self,
+        body: Value,
+        options: RequestOptions,
+    ) -> Result<(Value, ResponseMetadata)> {
+        self.post_typed("/messages", &body, &options).await
     }
 
     /// Call [`Otari::completion_stream`] with response metadata.
@@ -391,10 +491,11 @@ impl<'a> WithDiagnostics<'a> {
         &self,
         route: &str,
         body: &Value,
+        options: &RequestOptions,
     ) -> Result<(R, ResponseMetadata)> {
         self.client
             .bounded(async {
-                let response = self.client.post_json(route, body).await?;
+                let response = self.client.post_json(route, body, options).await?;
                 decode_with_metadata(response).await
             })
             .await
@@ -620,6 +721,25 @@ fn is_usd_amount(value: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn replay_header_parsing() {
+        let replayed = |value: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            if let Some(value) = value {
+                headers.insert(IDEMPOTENT_REPLAYED_HEADER, value.parse().unwrap());
+            }
+            ResponseMetadata::from_headers(&headers).idempotent_replayed()
+        };
+        assert!(replayed(Some("true")));
+        assert!(replayed(Some("True")));
+        assert!(replayed(Some("TRUE")));
+        assert!(!replayed(None));
+        assert!(!replayed(Some("false")));
+        assert!(!replayed(Some("1")));
+        assert!(!replayed(Some("yes")));
+        assert!(!replayed(Some("")));
+    }
 
     #[test]
     fn usd_amount_shape() {

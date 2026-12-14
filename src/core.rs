@@ -43,7 +43,8 @@ pub(crate) fn make_configuration(gateway_root: &str, client: reqwest::Client) ->
 ///
 /// Mirrors the Python reference's status -> error table:
 ///   400/422 -> invalid request, 401/403 -> auth, 402 -> insufficient funds,
-///   404 -> model-not-found, 409 -> batch-not-complete,
+///   404 -> model-not-found, 409 -> batch-not-complete (or
+///   idempotency-in-flight when the request sent a key),
 ///   429 -> rate-limit (+ retry-after),
 ///   504 -> gateway-timeout, 502/5xx -> upstream-provider, the locked
 ///   moderation-capability 400 -> unsupported (surfaced in both modes),
@@ -92,6 +93,9 @@ pub(crate) struct ErrorContext {
     pub(crate) retry_after: Option<String>,
     /// Validated `Otari-Budget-Scope` header.
     pub(crate) budget_scope: Option<String>,
+    /// Whether the request sent an `Idempotency-Key`. Only the chat, messages
+    /// and responses calls can send one, so a keyed 409 is never a batch 409.
+    pub(crate) keyed: bool,
 }
 
 impl ErrorContext {
@@ -109,7 +113,14 @@ impl ErrorContext {
             attempt_id: get(ATTEMPT_ID_HEADER),
             retry_after: get("retry-after"),
             budget_scope: get(BUDGET_SCOPE_HEADER).and_then(|v| valid_token(&v)),
+            keyed: false,
         }
+    }
+
+    /// Record whether the request sent an `Idempotency-Key`.
+    pub(crate) const fn keyed(mut self, keyed: bool) -> Self {
+        self.keyed = keyed;
+        self
     }
 }
 
@@ -181,16 +192,7 @@ pub(crate) fn map_known_code(
     detail: &str,
     ctx: &ErrorContext,
 ) -> Option<OtariError> {
-    let details = || {
-        Box::new(GatewayErrorDetails {
-            status,
-            code: code.map(String::from),
-            message: detail.to_string(),
-            request_id: ctx.request_id.clone(),
-            retry_after: ctx.retry_after.clone(),
-            budget_scope: ctx.budget_scope.clone(),
-        })
-    };
+    let details = || Box::new(gateway_details(status, code, detail, ctx));
     let with_retry = || append_retry(detail, ctx.retry_after.as_deref());
 
     let Some(code) = code else {
@@ -213,6 +215,40 @@ pub(crate) fn map_known_code(
         _ => return None,
     };
     Some(error)
+}
+
+fn gateway_details(
+    status: u16,
+    code: Option<&str>,
+    detail: &str,
+    ctx: &ErrorContext,
+) -> GatewayErrorDetails {
+    GatewayErrorDetails {
+        status,
+        code: code.map(String::from),
+        message: detail.to_string(),
+        request_id: ctx.request_id.clone(),
+        retry_after: ctx.retry_after.clone(),
+        budget_scope: ctx.budget_scope.clone(),
+    }
+}
+
+/// Classify a failed keyed request after [`map_known_code`] found nothing.
+///
+/// A 409 on a request that sent an `Idempotency-Key` means the first request
+/// with that key is still running. The gateway sends no error code for it, so
+/// the route and the key decide; batch 409s come from routes that never send a
+/// key. A 422 for a reused key also carries no code, and plain validation
+/// errors are 422 too, so it stays on the status table as an invalid request.
+pub(crate) fn map_keyed(
+    status: u16,
+    code: Option<&str>,
+    detail: &str,
+    ctx: &ErrorContext,
+) -> Option<OtariError> {
+    (ctx.keyed && status == 409).then(|| {
+        OtariError::IdempotencyInFlight(Box::new(gateway_details(status, code, detail, ctx)))
+    })
 }
 
 /// Append the attempt ID to a message, as the SDK has always done.
@@ -265,6 +301,9 @@ pub(crate) fn map_response(status: u16, body: &str, ctx: &ErrorContext) -> Otari
 
     let code = resolve_code(ctx.error_code.as_deref(), body);
     if let Some(error) = map_known_code(status, code.as_deref(), &detail, ctx) {
+        return error;
+    }
+    if let Some(error) = map_keyed(status, code.as_deref(), &detail, ctx) {
         return error;
     }
 

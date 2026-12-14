@@ -148,8 +148,8 @@ pub mod types;
 // Re-export main types for convenience
 pub use api::{completion, completion_stream, rerank, CompletionOptions, RerankOptions};
 pub use client::{
-    InlineCost, Otari, OtariResponse, ResponseMetadata, StreamWithMetadata, WithDiagnostics,
-    WithResponseMetadata,
+    InlineCost, Otari, OtariResponse, RequestOptions, ResponseMetadata, StreamWithMetadata,
+    WithDiagnostics, WithResponseMetadata,
 };
 pub use config::Config;
 pub use error::{GatewayErrorDetails, OtariError, Result};
