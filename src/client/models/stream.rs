@@ -3,7 +3,8 @@
 //! The gateway emits OpenAI-format Server-Sent Events. Each event is a
 //! `data: {json}` line, and the stream terminates with `data: [DONE]`.
 //! A chat stream that closes before `[DONE]` without any `finish_reason`
-//! yields a terminal truncation error.
+//! yields a terminal truncation error. An `{"error": ...}` event terminates
+//! the stream with a streaming error.
 
 use eventsource_stream::{Event, EventStreamError};
 use futures::StreamExt;
@@ -122,6 +123,17 @@ impl TryInto<CompletionStream> for GatewayStream {
                         }
 
                         match serde_json::from_str::<GatewayChunkRaw>(&msg.data) {
+                            // A failure after the response started arrives as an
+                            // error event, which has no choices.
+                            Ok(GatewayChunkRaw {
+                                error: Some(error), ..
+                            }) => {
+                                let err = OtariError::Streaming {
+                                    provider: "otari".into(),
+                                    message: error_event_message(&error).into(),
+                                };
+                                return Some((Err(err), None));
+                            }
                             Ok(raw) => {
                                 let chunk = raw.into_chunk(&state.model);
                                 if chunk.choices.iter().any(|c| c.finish_reason.is_some()) {
@@ -175,6 +187,7 @@ struct GatewayChunkRaw {
     choices: Option<Vec<RawChunkChoice>>,
     usage: Option<RawUsage>,
     system_fingerprint: Option<String>,
+    error: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -291,6 +304,15 @@ impl GatewayChunkRaw {
             system_fingerprint: self.system_fingerprint,
         }
     }
+}
+
+/// Extract the gateway's caller-facing message without exposing other fields.
+fn error_event_message(error: &Value) -> String {
+    error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("An error occurred during streaming")
+        .to_owned()
 }
 
 /// Extract reasoning content from a delta's extra fields.
