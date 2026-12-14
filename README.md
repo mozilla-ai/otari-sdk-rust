@@ -259,6 +259,7 @@ if let InlineCost::Reported { cost_usd, pricing_source, .. } = metadata.cost() {
 | `deployment_paid()` | `Otari-Deployment-Paid` | Whether the serving deployment is paid. |
 | `duration_ms()` | `Otari-Response-Duration-Ms` | Gateway time in milliseconds; for a stream, the time until it opened. |
 | `cost()` | Body `usage` | `InlineCost::Reported { cost_usd, pricing_source, tool_cost_usd }` or `InlineCost::NotReported`. |
+| `idempotent_replayed()` | `Otari-Idempotent-Replayed` | `true` when the gateway replayed a stored answer for the call's idempotency key; see [Retrying safely](#retrying-safely). |
 
 Every header field is an `Option`. A missing or malformed header makes only
 that field `None`, and **absent is not zero**. Cost amounts are the gateway's
@@ -517,7 +518,19 @@ before falling back to the HTTP status:
   `ModelNotFound` and `ContextLengthExceeded` variants.
 
 A 401 or 403 without a recognized code is still `OtariError::Authentication`.
-The three new variants carry a `GatewayErrorDetails` with the status, code,
+Calls made with an idempotency key map as follows; see
+[Retrying safely](#retrying-safely):
+
+| Response or failure | Variant |
+|---|---|
+| 409 on a keyed chat, messages or responses call | `OtariError::IdempotencyInFlight`, with `retry_after_secs()` (the gateway sends `5`) |
+| 409 without a key | unchanged (`BatchNotComplete` for `chat`, `message` and `response`; `Provider` for `completion`) |
+| 422 for a key reused with a different request | `OtariError::InvalidRequest`, unchanged |
+| Connection lost before the answer arrived | `OtariError::Http`: outcome unknown |
+| An SDK timeout expired | `OtariError::Timeout`: outcome unknown |
+
+`PermissionDenied`, `BudgetExceeded`, `ProviderSetup` and `IdempotencyInFlight`
+carry a `GatewayErrorDetails` with the status, code,
 message, `Otari-Request-ID`, `Retry-After` and `Otari-Budget-Scope` values. The
 `status()`, `gateway_code()` and `request_id()` accessors return them; they
 return `None` for the older variants, whose fields are unchanged for
@@ -527,6 +540,78 @@ The SDK never follows a redirect, because the request carries credentials and a
 redirect may name another host. A redirect from the gateway fails with
 `OtariError::Http(e)` where `e.is_redirect()` is true; set the base URL to the
 address the gateway answers on.
+
+### Retrying safely
+
+A call can fail after the gateway has already run and billed it: the connection
+drops on the way back, or an SDK timeout expires first. Retrying blindly could
+run and bill the request twice. An idempotency key lets the gateway recognize
+the retry and answer it with the stored response instead.
+
+```rust
+use otari::{OtariError, RequestOptions};
+
+// Pick the key yourself (a UUIDv4 is a good choice) and keep it for every
+// retry of this request. The SDK never makes one up.
+let key = "6f1c9a52-6a8e-4c39-9a57-0d1f0b0f1f4e";
+
+let (completion, metadata) = loop {
+    let options = RequestOptions::new().idempotency_key(key);
+    match client.with_diagnostics().completion_with_options(params.clone(), options).await {
+        Ok(answer) => break answer,
+        // The first request with this key is still running: wait, then ask again.
+        Err(OtariError::IdempotencyInFlight(details)) => {
+            let wait = details.retry_after_secs().unwrap_or(5);
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        }
+        // Outcome unknown: the gateway may have run it. Retry with the same key.
+        Err(OtariError::Http(_) | OtariError::Timeout { .. }) => continue,
+        Err(other) => return Err(other),
+    }
+};
+println!("replayed: {}", metadata.idempotent_replayed());
+```
+
+Use a real backoff and an attempt limit in place of the bare `continue`.
+
+- **Opt in per call.** The key goes only in the `Idempotency-Key` header, never
+  in the body. Pass it through `RequestOptions` to `completion_with_options`,
+  `chat_with_options`, `response_with_options` or `message_with_options`, on
+  `Otari`, `with_diagnostics()` or `with_response_metadata()`.
+- **Buffered calls only.** The gateway ignores the key on streams, embeddings,
+  moderation, rerank, images, audio, files, batches, `count_tokens`, models and
+  the control plane, so those methods take no `RequestOptions`.
+- **Same request, same key.** A retry must send the same body and the same
+  values of the headers that shape the request (such as `Otari-Tags`, set
+  through default headers). The SDK serializes the same parameters to the same
+  bytes. Any change to the request needs a new key.
+- **The key is checked locally.** It must be 1 to 255 printable ASCII
+  characters with no leading or trailing space, or the call fails with
+  `OtariError::InvalidRequest` before anything is sent.
+- **The SDK never retries.** Not on a lost connection, a timeout, a 409, a 429
+  or a 5xx. You decide when to retry.
+- **409 means in progress.** `OtariError::IdempotencyInFlight` means the first
+  request with this key has not finished. Wait `retry_after_secs()`, then resend
+  with the same key, backing off. Do not switch keys while it is running: a new
+  key runs and bills the request again.
+- **422 means the key was used for a different request.** The gateway sends no
+  error code for this, and plain validation errors are also 422, so the SDK
+  reports it as `OtariError::InvalidRequest` with the gateway's message. Use a
+  new key.
+- **Replays are free.** A replay calls no provider, reserves no budget and
+  writes no usage row; it returns the original body (with its
+  `usage.cost_usd`) and the original `request_id()`.
+  `ResponseMetadata::idempotent_replayed()` reports it.
+- **The gateway must have it turned on.** It needs `OTARI_SECRET_KEY` (SQLite
+  deployments generate one) and a retention above zero; otherwise the header
+  is silently ignored and every retry runs again. A keyed retry with
+  `idempotent_replayed()` false tells you that happened.
+- **Stored answers expire.** Retention defaults to 24 hours. A keyed retry also
+  runs and bills again when the response was over 8 MiB, when
+  `OTARI_SECRET_KEY` was rotated, when the gateway died after the provider
+  answered but before it stored the result, or when its database was
+  unreachable for about a lease. Only a success is stored; after a failure the
+  same key runs fresh.
 
 ### Timeouts and cancellation
 
@@ -580,6 +665,7 @@ connection and surfaces no error. A caller deadline from
 | The caller dropped the future or stream | nothing; the connection is closed |
 | The caller's `tokio::time::timeout` | `tokio::time::error::Elapsed` |
 | A gateway HTTP 504 | `OtariError::Provider` ("Gateway timeout: ..."), unchanged |
+| The connection dropped before the answer arrived | `OtariError::Http(e)`; on a keyed call, the outcome is unknown, so retry with the same key |
 | A timeout the SDK did not set (for example on a `reqwest::Client` given to `ControlPlane::new`) | `OtariError::Http(e)` with `e.is_timeout()` true, unchanged |
 
 Calls made directly through `ControlPlane::config()` are bounded by `connect`

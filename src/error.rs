@@ -126,11 +126,27 @@ pub enum OtariError {
     #[error("Provider setup required for otari: {}", .0.message)]
     ProviderSetup(Box<GatewayErrorDetails>),
 
+    /// Idempotent request still in progress - a call that sent an
+    /// `Idempotency-Key` got HTTP 409 because the first request with that key
+    /// has not finished.
+    ///
+    /// Produced only for the chat, messages and responses calls made with a
+    /// key (see [`crate::RequestOptions`]); a 409 without a key keeps its
+    /// previous mapping. The SDK does not retry: wait
+    /// [`GatewayErrorDetails::retry_after_secs`], then resend the same request
+    /// with the same key. A new key would run and bill the request again.
+    #[error("Idempotent request still in progress for otari: {}", .0.message)]
+    IdempotencyInFlight(Box<GatewayErrorDetails>),
+
     /// Serialization error - failed to serialize/deserialize data.
     #[error("Serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
 
     /// HTTP error - a network or HTTP error occurred.
+    ///
+    /// On a call made with an idempotency key, a transport failure (such as a
+    /// connection reset before the response arrived) means the outcome is
+    /// unknown: the gateway may have run the request. Retry with the same key.
     ///
     /// A timeout the SDK did not configure (for example one set on a
     /// `reqwest::Client` passed to the control-plane escape hatch) stays here,
@@ -141,7 +157,8 @@ pub enum OtariError {
     /// Timeout - a limit set with [`crate::Otari::with_timeouts`] expired
     /// before the call finished.
     ///
-    /// This is the SDK's own limit. A gateway HTTP 504 is reported as a
+    /// This is the SDK's own limit. On a call made with an idempotency key the
+    /// outcome is unknown, so retry with the same key. A gateway HTTP 504 is reported as a
     /// [`OtariError::Provider`] error instead, and a caller's
     /// `tokio::time::timeout` yields its own `Elapsed`.
     #[error("Request timed out: {phase} limit{} expired", fmt_after(*.after))]
@@ -159,8 +176,8 @@ fn fmt_after(after: Option<Duration>) -> String {
 
 /// Structured details of a gateway HTTP error.
 ///
-/// Carried by [`OtariError::PermissionDenied`], [`OtariError::BudgetExceeded`]
-/// and [`OtariError::ProviderSetup`]. The struct is `#[non_exhaustive]` so
+/// Carried by [`OtariError::PermissionDenied`], [`OtariError::BudgetExceeded`],
+/// [`OtariError::ProviderSetup`] and [`OtariError::IdempotencyInFlight`]. The struct is `#[non_exhaustive]` so
 /// fields can be added without a breaking change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -179,6 +196,15 @@ pub struct GatewayErrorDetails {
     pub retry_after: Option<String>,
     /// The `Otari-Budget-Scope` header value, when present.
     pub budget_scope: Option<String>,
+}
+
+impl GatewayErrorDetails {
+    /// [`Self::retry_after`] as whole seconds, when it is a plain non-negative
+    /// integer. An HTTP date or any other form gives `None`; the raw value is
+    /// still in [`Self::retry_after`].
+    pub fn retry_after_secs(&self) -> Option<u64> {
+        self.retry_after.as_deref()?.trim().parse().ok()
+    }
 }
 
 /// A specialized Result type for otari operations.
@@ -249,13 +275,17 @@ impl OtariError {
     /// Structured gateway details, for errors that carry them.
     ///
     /// Returns `Some` for [`OtariError::PermissionDenied`],
-    /// [`OtariError::BudgetExceeded`] and [`OtariError::ProviderSetup`], and
+    /// [`OtariError::BudgetExceeded`], [`OtariError::ProviderSetup`] and
+    /// [`OtariError::IdempotencyInFlight`], and
     /// `None` for every other variant. The older variants (such as
     /// [`OtariError::RateLimit`] or [`OtariError::Authentication`]) keep their
     /// existing fields for compatibility, so they cannot carry these details.
     pub const fn gateway_details(&self) -> Option<&GatewayErrorDetails> {
         match self {
-            Self::PermissionDenied(d) | Self::BudgetExceeded(d) | Self::ProviderSetup(d) => Some(d),
+            Self::PermissionDenied(d)
+            | Self::BudgetExceeded(d)
+            | Self::ProviderSetup(d)
+            | Self::IdempotencyInFlight(d) => Some(d),
             _ => None,
         }
     }
