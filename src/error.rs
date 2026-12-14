@@ -211,18 +211,17 @@ impl From<reqwest::Error> for OtariError {
     /// Wrap a transport error. When the request URL may still carry userinfo
     /// (reqwest normally moves it into a Basic auth header, but not when it
     /// cannot decode it, and a base URL without a scheme parses as an opaque
-    /// URL whose userinfo stays in the string), the URL is dropped from the
-    /// error so that its `Display` and `Debug` output cannot disclose the
-    /// credential.
+    /// URL whose userinfo stays in the string, possibly in its query or
+    /// fragment), the URL is dropped from the error so that its `Display` and
+    /// `Debug` output cannot disclose the credential. Any URL with no host or
+    /// with an `@` anywhere is treated this way; dropping the URL only loses
+    /// diagnostic detail.
     fn from(error: reqwest::Error) -> Self {
         let has_userinfo = error.url().is_some_and(|url| {
             !url.username().is_empty()
                 || url.password().is_some()
-                || url
-                    .as_str()
-                    .split(['?', '#'])
-                    .next()
-                    .is_some_and(|before_query| before_query.contains('@'))
+                || !url.has_host()
+                || url.as_str().contains('@')
         });
         Self::Http(if has_userinfo {
             error.without_url()

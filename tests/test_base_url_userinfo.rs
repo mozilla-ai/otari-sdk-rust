@@ -187,3 +187,42 @@ fn schemeless_userinfo_is_redacted_in_debug() {
     let rendered = format!("{:?}", Config::new("k").with_api_base(schemeless_base()));
     assert_hidden(&rendered, "Config Debug");
 }
+
+/// Schemeless bases whose password holds a literal `?` or `#`, so the parser
+/// puts the `@` in the query or fragment of an opaque URL.
+fn schemeless_bases_with_delimiters() -> [String; 2] {
+    [
+        format!("dummyuser:a?{SECRET}@127.0.0.1:9"),
+        format!("dummyuser:a#{SECRET}@127.0.0.1:9"),
+    ]
+}
+
+#[tokio::test]
+async fn request_errors_redact_schemeless_userinfo_with_delimiters() {
+    for base in schemeless_bases_with_delimiters() {
+        let client = Otari::from_config(Config::new("k").with_api_base(base)).expect("client");
+
+        let error = client
+            .list_models(None)
+            .await
+            .expect_err("invalid base URL");
+        assert_hidden(&error.to_string(), "list_models error Display");
+        assert_hidden(&format!("{error:?}"), "list_models error Debug");
+
+        let params = otari::CompletionParams::new("m", vec![otari::Message::user("hi")]);
+        let error = client
+            .completion(params)
+            .await
+            .expect_err("invalid base URL");
+        assert_hidden(&error.to_string(), "completion error Display");
+        assert_hidden(&format!("{error:?}"), "completion error Debug");
+    }
+}
+
+#[test]
+fn schemeless_userinfo_with_delimiters_is_redacted_in_debug() {
+    for base in schemeless_bases_with_delimiters() {
+        let rendered = format!("{:?}", Config::new("k").with_api_base(base));
+        assert_hidden(&rendered, "Config Debug");
+    }
+}
