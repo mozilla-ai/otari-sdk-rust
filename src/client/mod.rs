@@ -115,11 +115,14 @@ fn credential_header(value: &str) -> std::result::Result<HeaderValue, InvalidHea
     Ok(header)
 }
 
-/// Read a configuration env var. An empty value counts as unset, as it does
-/// in the other Otari SDKs: Compose and CI templates export `VAR=` when the
-/// host has no value, and that must not select an auth mode or a base URL.
+/// Read a configuration env var. An empty or whitespace-only value counts as
+/// unset, as an empty one does in the other Otari SDKs: Compose and CI
+/// templates export `VAR=` when the host has no value, and that must not
+/// select an auth mode or a base URL. Any other value is kept verbatim.
 fn non_empty_env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
 }
 
 /// Read the platform token from env.
@@ -1538,6 +1541,32 @@ mod env_tests {
         with_clean_env(|| {
             std::env::set_var(OTARI_AI_TOKEN_ENV, "");
             assert!(Otari::from_config(Config::default()).is_err());
+        });
+    }
+
+    #[test]
+    fn whitespace_only_env_values_are_unset() {
+        with_clean_env(|| {
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "  ");
+            std::env::set_var(OTARI_API_KEY_ENV, "env-key");
+            std::env::set_var(OTARI_API_BASE_ENV, "\t\n");
+            let gw = Otari::from_config(Config::default().with_api_base("http://explicit:9000"))
+                .unwrap();
+            assert!(!gw.is_platform_mode());
+            assert!(gw.headers.get(AUTHORIZATION).is_none());
+
+            std::env::remove_var(OTARI_API_KEY_ENV);
+            std::env::set_var(OTARI_AI_TOKEN_ENV, "tk_hosted");
+            let gw = Otari::from_config(Config::default()).unwrap();
+            assert_eq!(gw.api_base(), HOSTED_API_BASE);
+        });
+    }
+
+    #[test]
+    fn env_values_with_spaces_are_kept_verbatim() {
+        with_clean_env(|| {
+            std::env::set_var(OTARI_API_KEY_ENV, " env-key ");
+            assert_eq!(api_key_from_env().as_deref(), Some(" env-key "));
         });
     }
 
