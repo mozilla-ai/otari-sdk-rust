@@ -12,8 +12,8 @@ pub(crate) fn redact(secret: Option<&String>) -> Option<&'static str> {
 /// A base URL as `Debug` shows it: unchanged when it parses and carries no
 /// userinfo; with any username or password replaced by `[REDACTED]@`; and
 /// replaced whole by `[REDACTED]` when it has a query string or fragment
-/// (either may hold a token), does not parse, or an `@` remains outside the
-/// userinfo.
+/// (either may hold a token), does not parse, has no host, or an `@` remains
+/// outside the userinfo.
 pub(crate) fn redact_url(url: Option<&String>) -> Option<String> {
     let raw = url?;
     if raw.contains(['?', '#']) {
@@ -22,6 +22,10 @@ pub(crate) fn redact_url(url: Option<&String>) -> Option<String> {
     let Ok(mut parsed) = reqwest::Url::parse(raw) else {
         return Some(REDACTED.to_string());
     };
+    if !parsed.has_host() {
+        // An opaque value such as `user:password` parses with no host.
+        return Some(REDACTED.to_string());
+    }
     if parsed.username().is_empty() && parsed.password().is_none() {
         return Some(if raw.contains('@') {
             REDACTED.to_string()

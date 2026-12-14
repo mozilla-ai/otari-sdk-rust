@@ -255,6 +255,7 @@ fn schemeless_userinfo_with_delimiters_is_redacted_in_debug() {
 fn query_or_fragment_bases_are_redacted_in_every_debug_wrapper() {
     let mut bases = bases_with_query_or_fragment().to_vec();
     bases.push(format!("http://proxy-user:pw@127.0.0.1:9/?token={SECRET}"));
+    bases.push(format!("dummyuser:{SECRET}"));
     for base in bases {
         let rendered = format!("{:?}", Config::new("k").with_api_base(base.clone()));
         assert_hidden(&rendered, "Config Debug");
