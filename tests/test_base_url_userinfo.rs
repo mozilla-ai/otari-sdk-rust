@@ -159,27 +159,13 @@ fn schemeless_base() -> String {
     format!("dummyuser:{SECRET}@127.0.0.1:9")
 }
 
-#[tokio::test]
-async fn request_errors_redact_schemeless_userinfo() {
-    let client =
-        Otari::from_config(Config::new("k").with_api_base(schemeless_base())).expect("client");
-
-    // Generated-core path.
-    let error = client
-        .list_models(None)
-        .await
-        .expect_err("invalid base URL");
-    assert_hidden(&error.to_string(), "list_models error Display");
-    assert_hidden(&format!("{error:?}"), "list_models error Debug");
-
-    // Hand-written path.
-    let params = otari::CompletionParams::new("m", vec![otari::Message::user("hi")]);
-    let error = client
-        .completion(params)
-        .await
-        .expect_err("invalid base URL");
-    assert_hidden(&error.to_string(), "completion error Display");
-    assert_hidden(&format!("{error:?}"), "completion error Debug");
+#[test]
+fn schemeless_base_with_userinfo_is_rejected() {
+    let error = Otari::from_config(Config::new("k").with_api_base(schemeless_base()))
+        .err()
+        .expect("rejected base URL");
+    assert_hidden(&error.to_string(), "construction error Display");
+    assert_hidden(&format!("{error:?}"), "construction error Debug");
 }
 
 #[test]
@@ -197,25 +183,63 @@ fn schemeless_bases_with_delimiters() -> [String; 2] {
     ]
 }
 
-#[tokio::test]
-async fn request_errors_redact_schemeless_userinfo_with_delimiters() {
-    for base in schemeless_bases_with_delimiters() {
-        let client = Otari::from_config(Config::new("k").with_api_base(base)).expect("client");
+/// Bases whose query or fragment holds a credential-like value. reqwest can
+/// rebuild such a URL without the fragment and keep the query in an error, so
+/// the SDK rejects them before any request is made.
+fn bases_with_query_or_fragment() -> [String; 3] {
+    [
+        format!("http://127.0.0.1:9?{SECRET}#@127.0.0.1:9"),
+        format!("http://127.0.0.1:9/?token={SECRET}"),
+        format!("http://127.0.0.1:9/#{SECRET}"),
+    ]
+}
 
-        let error = client
-            .list_models(None)
-            .await
-            .expect_err("invalid base URL");
-        assert_hidden(&error.to_string(), "list_models error Display");
-        assert_hidden(&format!("{error:?}"), "list_models error Debug");
+#[test]
+fn schemeless_bases_with_delimiters_are_rejected() {
+    for base in schemeless_bases_with_delimiters()
+        .into_iter()
+        .chain(bases_with_query_or_fragment())
+    {
+        let error = Otari::from_config(Config::new("k").with_api_base(base))
+            .err()
+            .expect("rejected base URL");
+        assert_hidden(&error.to_string(), "construction error Display");
+        assert_hidden(&format!("{error:?}"), "construction error Debug");
+    }
+}
 
-        let params = otari::CompletionParams::new("m", vec![otari::Message::user("hi")]);
-        let error = client
-            .completion(params)
-            .await
-            .expect_err("invalid base URL");
-        assert_hidden(&error.to_string(), "completion error Display");
-        assert_hidden(&format!("{error:?}"), "completion error Debug");
+#[test]
+fn base_url_with_userinfo_and_host_is_accepted() {
+    assert!(Otari::from_config(Config::new("k").with_api_base(base())).is_ok());
+    for ok in [
+        "http://127.0.0.1:9/gateway",
+        "https://proxy.example/otari/",
+        "http://127.0.0.1:9/__case/chat.ok@run-1",
+    ] {
+        assert!(
+            Otari::from_config(Config::new("k").with_api_base(ok)).is_ok(),
+            "{ok} should be accepted"
+        );
+    }
+}
+
+#[test]
+fn rejected_base_urls_get_a_fixed_message() {
+    let schemeless = Otari::from_config(Config::new("k").with_api_base(schemeless_base()))
+        .err()
+        .expect("rejected base URL");
+    assert_eq!(
+        schemeless.to_string(),
+        "Invalid request for otari: api_base contains an '@' but is not an absolute URL with a host"
+    );
+    for base in bases_with_query_or_fragment() {
+        let error = Otari::from_config(Config::new("k").with_api_base(base))
+            .err()
+            .expect("rejected base URL");
+        assert_eq!(
+            error.to_string(),
+            "Invalid request for otari: api_base must not contain a query string or fragment"
+        );
     }
 }
 

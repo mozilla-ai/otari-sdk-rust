@@ -246,6 +246,7 @@ impl Otari {
             })?
             .trim_end_matches('/')
             .to_string();
+        validate_api_base(&api_base)?;
 
         let client = build_client(headers.clone(), None)?;
 
@@ -1140,6 +1141,26 @@ async fn decode_typed<R: serde::de::DeserializeOwned>(response: reqwest::Respons
 /// Decode a response body as SSE events, under the idle limit of `idle`.
 fn decode_events(response: reqwest::Response, idle: &IdleWatch) -> models::stream::EventStream {
     Box::pin(idle.body(response.bytes_stream()).eventsource())
+}
+
+/// Reject base URLs whose shape could carry a credential outside the userinfo
+/// that reqwest handles: a query string or fragment, or an `@` in a value that
+/// is not an absolute URL with a host (for example `user:password@host` with
+/// no scheme). Well-formed bases, including path prefixes and an `@` inside a
+/// path, are accepted. The error message is fixed and never repeats the value,
+/// since it may hold a secret.
+fn validate_api_base(api_base: &str) -> Result<()> {
+    if api_base.contains(['?', '#']) {
+        return Err(OtariError::invalid_request(
+            "api_base must not contain a query string or fragment",
+        ));
+    }
+    if api_base.contains('@') && !reqwest::Url::parse(api_base).is_ok_and(|url| url.has_host()) {
+        return Err(OtariError::invalid_request(
+            "api_base contains an '@' but is not an absolute URL with a host",
+        ));
+    }
+    Ok(())
 }
 
 /// Resolve auth mode and build the appropriate HTTP headers.
