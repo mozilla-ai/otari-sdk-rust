@@ -1,1 +1,1 @@
-pub const SPEC_VERSION: &str = "0.73.0";
+pub const SPEC_VERSION: &str = "0.0.0-dev";
