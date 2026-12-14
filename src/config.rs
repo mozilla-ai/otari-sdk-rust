@@ -1,5 +1,19 @@
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+
+/// What `Debug` output shows in place of a credential.
+pub(crate) const REDACTED: &str = "[REDACTED]";
+
+/// A credential as `Debug` shows it: `Some("[REDACTED]")` or `None`.
+pub(crate) fn redact(secret: Option<&String>) -> Option<&'static str> {
+    secret.is_some().then_some(REDACTED)
+}
+
 /// Configuration for creating an Otari client.
-#[derive(Debug, Clone, Default)]
+///
+/// Its `Debug` output never shows the API key or any `extra` value (one of
+/// them may be a `platform_token`); the keys of `extra` stay visible.
+#[derive(Clone, Default)]
 pub struct Config {
     /// The API key (if not set, will try environment variable).
     pub api_key: Option<String>,
@@ -8,7 +22,25 @@ pub struct Config {
     pub api_base: Option<String>,
 
     /// Additional configuration.
-    pub extra: std::collections::HashMap<String, String>,
+    pub extra: HashMap<String, String>,
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Destructured so that a new field fails to compile until it is listed.
+        let Self {
+            api_key,
+            api_base,
+            extra,
+        } = self;
+        let extra: BTreeMap<&str, &str> =
+            extra.keys().map(|key| (key.as_str(), REDACTED)).collect();
+        f.debug_struct("Config")
+            .field("api_key", &redact(api_key.as_ref()))
+            .field("api_base", api_base)
+            .field("extra", &extra)
+            .finish()
+    }
 }
 
 impl Config {

@@ -20,7 +20,7 @@
 //! - API key: `OTARI_API_KEY`.
 
 use eventsource_stream::Eventsource;
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::header::{HeaderMap, HeaderValue, InvalidHeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::redirect::Policy;
 use reqwest::Client;
 
@@ -104,6 +104,15 @@ const USER_AGENT: &str = concat!("otari-rust/", env!("CARGO_PKG_VERSION"));
 /// The User-Agent string this SDK sends, for the generated-core configuration.
 pub(crate) fn user_agent() -> &'static str {
     USER_AGENT
+}
+
+/// A header value carrying a credential, marked sensitive so that the
+/// `Debug` output of the header map (and of a `reqwest::Client` holding it as
+/// a default header) shows `Sensitive` instead of the value.
+fn credential_header(value: &str) -> std::result::Result<HeaderValue, InvalidHeaderValue> {
+    let mut header = HeaderValue::from_str(value)?;
+    header.set_sensitive(true);
+    Ok(header)
 }
 
 /// Read a configuration env var. An empty value counts as unset, as it does
@@ -328,7 +337,7 @@ impl Otari {
         // client rather than relying on `bearer_access_token`.
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        if let Ok(val) = HeaderValue::from_str(&format!("Bearer {}", admin_key.into())) {
+        if let Ok(val) = credential_header(&format!("Bearer {}", admin_key.into())) {
             headers.insert(AUTHORIZATION, val);
         }
         // The generated functions take no per-request options, so the limits
@@ -1158,7 +1167,7 @@ fn resolve_auth(
         let val = format!("Bearer {token}");
         headers.insert(
             AUTHORIZATION,
-            HeaderValue::from_str(&val)
+            credential_header(&val)
                 .map_err(|e| OtariError::provider_error(format!("Invalid platform token: {e}")))?,
         );
         return Ok((true, headers));
@@ -1170,7 +1179,7 @@ fn resolve_auth(
             let val = format!("Bearer {token}");
             headers.insert(
                 AUTHORIZATION,
-                HeaderValue::from_str(&val).map_err(|e| {
+                credential_header(&val).map_err(|e| {
                     OtariError::provider_error(format!("Invalid platform token: {e}"))
                 })?,
             );
@@ -1185,7 +1194,7 @@ fn resolve_auth(
         let val = format!("Bearer {key}");
         headers.insert(
             OTARI_HEADER_NAME,
-            HeaderValue::from_str(&val)
+            credential_header(&val)
                 .map_err(|e| OtariError::provider_error(format!("Invalid API key: {e}")))?,
         );
     }

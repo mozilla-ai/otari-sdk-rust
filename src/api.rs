@@ -4,7 +4,7 @@
 //! For more control or connection reuse, use the `Otari` client directly.
 
 use crate::client::Otari;
-use crate::config::Config;
+use crate::config::{redact, Config};
 use crate::error::Result;
 use crate::types::{
     ChatCompletion, CompletionParams, CompletionStream, Message, ReasoningEffort, RerankParams,
@@ -13,7 +13,9 @@ use crate::types::{
 use serde_json::Value;
 
 /// Options for completion requests.
-#[derive(Debug, Clone, Default)]
+///
+/// Its `Debug` output shows the API key as `Some("[REDACTED]")`.
+#[derive(Clone, Default)]
 pub struct CompletionOptions {
     /// API key (if not set, uses environment variable).
     pub api_key: Option<String>,
@@ -71,6 +73,54 @@ pub struct CompletionOptions {
 
     /// Reasoning effort for models that support extended thinking.
     pub reasoning_effort: Option<ReasoningEffort>,
+}
+
+impl std::fmt::Debug for CompletionOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destructured so that a new field fails to compile until it is listed.
+        let Self {
+            api_key,
+            api_base,
+            tools,
+            tool_choice,
+            temperature,
+            top_p,
+            max_tokens,
+            n,
+            stop,
+            presence_penalty,
+            frequency_penalty,
+            seed,
+            user,
+            parallel_tool_calls,
+            logprobs,
+            top_logprobs,
+            logit_bias,
+            response_format,
+            reasoning_effort,
+        } = self;
+        f.debug_struct("CompletionOptions")
+            .field("api_key", &redact(api_key.as_ref()))
+            .field("api_base", api_base)
+            .field("tools", tools)
+            .field("tool_choice", tool_choice)
+            .field("temperature", temperature)
+            .field("top_p", top_p)
+            .field("max_tokens", max_tokens)
+            .field("n", n)
+            .field("stop", stop)
+            .field("presence_penalty", presence_penalty)
+            .field("frequency_penalty", frequency_penalty)
+            .field("seed", seed)
+            .field("user", user)
+            .field("parallel_tool_calls", parallel_tool_calls)
+            .field("logprobs", logprobs)
+            .field("top_logprobs", top_logprobs)
+            .field("logit_bias", logit_bias)
+            .field("response_format", response_format)
+            .field("reasoning_effort", reasoning_effort)
+            .finish()
+    }
 }
 
 impl CompletionOptions {
@@ -263,7 +313,9 @@ pub async fn completion_stream(
 }
 
 /// Options for a rerank request.
-#[derive(Debug, Clone, Default)]
+///
+/// Its `Debug` output shows the API key as `Some("[REDACTED]")`.
+#[derive(Clone, Default)]
 pub struct RerankOptions {
     /// API key (if not set, uses environment variable).
     pub api_key: Option<String>,
@@ -279,6 +331,26 @@ pub struct RerankOptions {
 
     /// User identifier for abuse detection.
     pub user: Option<String>,
+}
+
+impl std::fmt::Debug for RerankOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destructured so that a new field fails to compile until it is listed.
+        let Self {
+            api_key,
+            api_base,
+            top_n,
+            max_tokens_per_doc,
+            user,
+        } = self;
+        f.debug_struct("RerankOptions")
+            .field("api_key", &redact(api_key.as_ref()))
+            .field("api_base", api_base)
+            .field("top_n", top_n)
+            .field("max_tokens_per_doc", max_tokens_per_doc)
+            .field("user", user)
+            .finish()
+    }
 }
 
 impl From<RerankOptions> for Config {
