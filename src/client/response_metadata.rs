@@ -383,7 +383,7 @@ impl<'a> WithDiagnostics<'a> {
     ) -> Result<StreamWithMetadata<RawValueStream>> {
         let response = self.client.open_raw_stream(route, body).await?;
         let (events, metadata, cost) = metered_events(response, kind);
-        let stream = models::stream::raw_value_stream(events);
+        let stream = models::stream::raw_value_stream_for(events, kind.stream_kind());
         Ok(StreamWithMetadata::new(stream, metadata, cost))
     }
 }
@@ -392,8 +392,10 @@ impl<'a> WithDiagnostics<'a> {
 ///
 /// It yields the same items as the wrapped stream. The header fields are set
 /// when the stream opens. The cost is [`InlineCost::NotReported`] until the
-/// terminal usage event has been polled, and stays so if the stream ends in an
-/// error or is dropped early. The cost belongs to this stream only.
+/// terminal usage event has been polled, and is reset to it when the stream
+/// yields an error (an error event, a transport failure or a truncated body).
+/// A stream dropped early also stays [`InlineCost::NotReported`]. The cost
+/// belongs to this stream only.
 pub struct StreamWithMetadata<S> {
     stream: S,
     metadata: ResponseMetadata,
@@ -437,11 +439,20 @@ impl<S: std::fmt::Debug> std::fmt::Debug for StreamWithMetadata<S> {
     }
 }
 
-impl<S: Stream + Unpin> Stream for StreamWithMetadata<S> {
+impl<S, T> Stream for StreamWithMetadata<S>
+where
+    S: Stream<Item = Result<T>> + Unpin,
+{
     type Item = S::Item;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Pin::new(&mut self.stream).poll_next(cx)
+        let poll = Pin::new(&mut self.stream).poll_next(cx);
+        // The event tap cannot see failures the stream itself detects, such as
+        // a body that ends before the terminal event.
+        if let Poll::Ready(Some(Err(_))) = &poll {
+            *lock(&self.cost) = InlineCost::NotReported;
+        }
+        poll
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -461,6 +472,15 @@ enum CostEvent {
 }
 
 impl CostEvent {
+    /// The terminal rules of the raw stream that carries this event.
+    const fn stream_kind(self) -> RawStreamKind {
+        match self {
+            Self::ChatChunk => RawStreamKind::Generic,
+            Self::MessageDelta => RawStreamKind::Messages,
+            Self::ResponseCompleted => RawStreamKind::Responses,
+        }
+    }
+
     /// The cost an event sets, or `None` when the event leaves it unchanged.
     fn observe(self, event: &Value) -> Option<InlineCost> {
         if event.get("error").is_some_and(|e| !e.is_null())

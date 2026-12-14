@@ -436,14 +436,14 @@ async fn response_stream_reports_cost_from_response_completed() {
 }
 
 #[tokio::test]
-async fn chat_stream_ending_in_an_error_stays_not_reported() {
+async fn chat_stream_yields_the_usage_only_chunk_and_reports_its_cost() {
     let server = MockServer::start().await;
     mount(
         &server,
         CHAT,
         sse(&[
-            json!({"id": "c1", "choices": [{"index": 0, "delta": {"content": "Hi"}, "finish_reason": null}]}),
-            json!({"error": {"message": "upstream failed"}}),
+            json!({"id": "c1", "choices": [{"index": 0, "delta": {"content": "Hi"}, "finish_reason": "stop"}]}),
+            json!({"id": "c1", "choices": [], "usage": tokens(full_cost())}),
         ]),
     )
     .await;
@@ -455,7 +455,99 @@ async fn chat_stream_ending_in_an_error_stays_not_reported() {
         .await
         .unwrap();
     stream.next().await.unwrap().unwrap();
+    assert_eq!(stream.cost(), InlineCost::NotReported);
+
+    let usage_chunk = stream.next().await.unwrap().unwrap();
+    assert!(usage_chunk.choices.is_empty());
+    assert_eq!(usage_chunk.usage.as_ref().unwrap().total_tokens, 5);
+    assert_cost(&stream.cost(), "0.012400", "deployment", Some("0.000000"));
+
+    assert!(stream.next().await.is_none());
+    assert_cost(&stream.cost(), "0.012400", "deployment", Some("0.000000"));
+}
+
+#[tokio::test]
+async fn chat_stream_ending_in_an_error_frame_yields_one_error_and_no_cost() {
+    let server = MockServer::start().await;
+    mount(
+        &server,
+        CHAT,
+        sse(&[
+            json!({"id": "c1", "choices": [{"index": 0, "delta": {"content": "Hi"}, "finish_reason": null}]}),
+            // A cost-bearing usage chunk before the error does not survive it.
+            json!({"id": "c1", "choices": [], "usage": tokens(full_cost())}),
+            json!({"error": {"message": "upstream failed"}}),
+        ]),
+    )
+    .await;
+
+    let client = client(&server.uri());
+    let mut stream = client
+        .with_diagnostics()
+        .completion_stream(CompletionParams::new("m", vec![Message::user("Hi")]))
+        .await
+        .unwrap();
+    let items: Vec<_> = stream.by_ref().collect().await;
+    assert_eq!(items.len(), 3);
+    assert_eq!(items.iter().filter(|item| item.is_err()).count(), 1);
+    assert!(items.last().unwrap().is_err());
+    assert_eq!(stream.cost(), InlineCost::NotReported);
+    assert_eq!(stream.metadata().cost(), &InlineCost::NotReported);
+}
+
+#[tokio::test]
+async fn response_stream_ending_in_an_error_frame_yields_one_error_and_no_cost() {
+    let server = MockServer::start().await;
+    mount(
+        &server,
+        RESPONSES,
+        sse(&[
+            json!({"type": "response.created", "response": {"id": "resp-1"}}),
+            json!({"type": "error", "message": "upstream failed"}),
+        ]),
+    )
+    .await;
+
+    let client = client(&server.uri());
+    let mut stream = client
+        .with_diagnostics()
+        .response_stream(json!({"model": "m", "input": "Hi"}))
+        .await
+        .unwrap();
+    let items: Vec<_> = stream.by_ref().collect().await;
+    assert_eq!(items.len(), 2);
+    assert!(items[0].is_ok());
+    assert!(items[1].is_err());
+    assert_eq!(stream.cost(), InlineCost::NotReported);
+}
+
+#[tokio::test]
+async fn truncated_message_stream_resets_the_cost() {
+    let server = MockServer::start().await;
+    // message_delta carries the cost, but the body ends before message_stop
+    // and without [DONE], so the stream fails as truncated.
+    let body = format!(
+        "data: {}\n\n",
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+               "usage": {"output_tokens": 2, "cost_usd": "0.000300", "pricing_source": "reported"}})
+    );
+    mount(
+        &server,
+        MESSAGES,
+        ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"),
+    )
+    .await;
+
+    let client = client(&server.uri());
+    let mut stream = client
+        .with_diagnostics()
+        .message_stream(json!({"model": "m", "messages": [], "max_tokens": 8}))
+        .await
+        .unwrap();
+    stream.next().await.unwrap().unwrap();
+    assert_cost(&stream.cost(), "0.000300", "reported", None);
     assert!(stream.next().await.unwrap().is_err());
+    assert!(stream.next().await.is_none());
     assert_eq!(stream.cost(), InlineCost::NotReported);
 }
 

@@ -278,7 +278,9 @@ Streaming methods return a `StreamWithMetadata`, which yields the same items as
 the plain stream. Its header fields are readable as soon as the method returns.
 Its cost stays `NotReported` until the terminal usage event (the Chat chunk
 with `usage`, Messages `message_delta`, or Responses `response.completed`), so
-read `cost()` or `metadata()` after draining the stream.
+read `cost()` or `metadata()` after draining the stream. If the stream yields an
+error (an error event, a transport failure or a truncated body), the cost goes
+back to `NotReported`, and a stream dropped early never reports one.
 
 `with_response_metadata()` and `OtariResponse` are unchanged; `with_diagnostics()`
 is a separate view so that existing code that builds or destructures
