@@ -415,6 +415,26 @@ async fn streaming_gateway_error_event_is_surfaced() {
     }
 }
 
+#[tokio::test]
+async fn streaming_gateway_error_event_without_message_ends_stream() {
+    let body = [
+        r#"data: {"error":{"message":null,"debug":"internal metadata"}}"#,
+        r#"data: {"id":"c1","choices":[{"index":0,"delta":{"content":"late chunk"},"finish_reason":null}]}"#,
+        "",
+    ]
+    .join("\n\n");
+
+    let items = collect_chat_stream(body).await;
+
+    assert_eq!(items.len(), 1, "expected a terminal error: {items:?}");
+    match &items[0] {
+        Err(OtariError::Streaming { message, .. }) => {
+            assert_eq!(&**message, "An error occurred during streaming");
+        }
+        other => panic!("expected a streaming error, got {other:?}"),
+    }
+}
+
 /// Serve one chunked SSE frame, then close without the terminating chunk.
 ///
 /// The truncated chunked body is what makes the client report a transport
