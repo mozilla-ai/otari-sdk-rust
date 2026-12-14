@@ -717,7 +717,7 @@ let (completion, metadata) = loop {
         // The first request with this key is still running. The gateway's
         // Retry-After is the minimum; add the growing backoff on top of it.
         OtariError::IdempotencyInFlight(details) => {
-            Duration::from_secs(details.retry_after_secs().unwrap_or(0)) + backoff
+            Duration::from_secs(details.retry_after_secs().unwrap_or(0)).saturating_add(backoff)
         }
         // Outcome unknown: the gateway may have run it. Retry with the same key.
         OtariError::Http(_) | OtariError::Timeout { .. } => backoff,
