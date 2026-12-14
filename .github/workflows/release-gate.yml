@@ -1,0 +1,39 @@
+name: Release gate
+
+# Required check that keeps this SDK from releasing anything Otari has not
+# released. Otari vX.Y.Z ships as SDK X.Y.Z, and only once Otari has published
+# that release (see the header of release-please.yml).
+#
+# Runs on release-please's release PRs. It passes only when the version the PR
+# would release equals the Otari version stamped into the generated client core
+# AND mozilla-ai/otari has a published release with that version. A release PR
+# built from SDK-only changes therefore stays blocked, for auto-merge and for a
+# manual merge alike, until the next Otari release regenerates the core.
+#
+# Every other PR skips the job, which a required check counts as passing.
+# "Release gate" must be listed in the "Required CI checks" ruleset to block
+# merges.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release-gate:
+    name: Release gate
+    if: startsWith(github.head_ref, 'release-please--')
+    runs-on: ubuntu-latest
+    steps:
+      # The PR's merge commit: the manifest version and the spec version that
+      # would land on main if the PR merged now.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the release matches an Otari release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/otari-release-gate.sh src/_client/spec_version.rs
