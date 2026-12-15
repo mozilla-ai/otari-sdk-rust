@@ -48,16 +48,6 @@ cargo add tokio --features macros,rt-multi-thread
 The examples below also use `futures` (streaming) and `serde_json` (raw JSON
 bodies): `cargo add futures serde_json` when you need them.
 
-`cargo add otari` installs the latest release on crates.io, **0.74.0**.
-Sections marked **Unreleased** describe APIs on `main` that are not in 0.74.0
-and ship in the next release. To try them now, depend on the repository
-instead:
-
-```toml
-[dependencies]
-otari = { git = "https://github.com/mozilla-ai/otari-sdk-rust" }
-```
-
 ## Quickstart
 
 This sends one chat completion. It reads everything from the environment, so
@@ -205,23 +195,22 @@ The free functions (`completion`, `completion_stream`, `rerank`) build a
 client per call. For everything else, build an `Otari` client once with
 `Otari::from_config` and call its methods.
 
-| Endpoint | Rust API | Availability |
-|---|---|---|
-| `POST /api/v1/chat/completions` | `completion`, `completion_stream`, `Otari::completion`, `Otari::completion_stream`, `Otari::chat` | Published |
-| `POST /api/v1/responses` | `Otari::response`, `Otari::response_stream` | Published |
-| `POST /api/v1/messages` | `Otari::message`, `Otari::message_stream`, `Otari::count_tokens` | Published |
-| `POST /api/v1/embeddings` | `Otari::embedding` | Published |
-| `GET /api/v1/models` | `Otari::list_models` | Published |
-| `POST /api/v1/moderations` | `Otari::moderation` | Published |
-| `POST /api/v1/rerank` | `rerank`, `Otari::rerank` | Published |
-| `POST /api/v1/images/generations` | `Otari::image_generation` | Published |
-| `POST /api/v1/audio/speech`, `/audio/transcriptions` | `Otari::speech`, `Otari::transcription` | Published |
-| `/api/v1/batches` | `Otari::create_batch`, `retrieve_batch`, `cancel_batch`, `list_batches`, `retrieve_batch_results` | Published |
-| Keys, users, budgets, pricing, usage | `Otari::control_plane(master_key)` | Published; self-hosted only: these routes take the gateway's master key, which a hosted workspace does not have |
-| Response metadata, diagnostics, idempotency keys, timeouts | see the sections below | Unreleased |
+| Endpoint | Rust API |
+|---|---|
+| `POST /api/v1/chat/completions` | `completion`, `completion_stream`, `Otari::completion`, `Otari::completion_stream`, `Otari::chat` |
+| `POST /api/v1/responses` | `Otari::response`, `Otari::response_stream` |
+| `POST /api/v1/messages` | `Otari::message`, `Otari::message_stream`, `Otari::count_tokens` |
+| `POST /api/v1/embeddings` | `Otari::embedding` |
+| `GET /api/v1/models` | `Otari::list_models` |
+| `POST /api/v1/moderations` | `Otari::moderation` |
+| `POST /api/v1/rerank` | `rerank`, `Otari::rerank` |
+| `POST /api/v1/images/generations` | `Otari::image_generation` |
+| `POST /api/v1/audio/speech`, `/audio/transcriptions` | `Otari::speech`, `Otari::transcription` |
+| `/api/v1/batches` | `Otari::create_batch`, `retrieve_batch`, `cancel_batch`, `list_batches`, `retrieve_batch_results` |
+| Keys, users, budgets, pricing, usage | `Otari::control_plane(master_key)` |
 
-**Published** means in the latest crates.io release (0.74.0); **Unreleased**
-means on `main` only. Hosted and self-hosted gateways serve the same inference routes. Whether a
+Control-plane routes require the gateway's master key and are available only
+for self-hosted gateways. Hosted and self-hosted gateways serve the same inference routes. Whether a
 model supports a route depends on its provider; check the **Models** page.
 
 ### Chat completions
@@ -279,22 +268,17 @@ ends after a choice reported its `finish_reason`. A gateway error event, or a
 body that ends before either, ends the stream with one
 `OtariError::Streaming` item, and nothing is yielded after it.
 
-`response_stream` and `message_stream` yield raw JSON events. In 0.74.0 they
-end on `[DONE]` or at the end of the body: an event that does not decode, or
-a transport failure, yields an `OtariError::Streaming` item, but an `error`
-event arrives as an ordinary item and a body cut short ends silently.
+`response_stream` and `message_stream` yield raw JSON events.
 
-> **Unreleased.** On `main`, the raw streams know their endings:
->
-> | Stream | Ends cleanly on |
-> |---|---|
-> | `response_stream` | `response.completed`, `response.incomplete` or `response.failed`, or `[DONE]` |
-> | `message_stream` | `message_stop`, or `[DONE]` |
->
-> An error event, or a body that ends before one of these, ends the stream
-> with one `OtariError::Streaming` item, and nothing is yielded after it.
-> Messages `ping` events are skipped. `main` also yields the final usage-only
-> chunk (`choices: []`) of a chat stream, which 0.74.0 drops.
+| Stream | Ends cleanly on |
+|---|---|
+| `response_stream` | `response.completed`, `response.incomplete` or `response.failed`, or `[DONE]` |
+| `message_stream` | `message_stop`, or `[DONE]` |
+
+An error event, or a body that ends before one of these, ends the stream
+with one `OtariError::Streaming` item, and nothing is yielded after it.
+Messages `ping` events are skipped. Chat streams also yield the final
+usage-only chunk (`choices: []`).
 
 ### Responses API
 
@@ -592,8 +576,6 @@ println!("Answer: {}", response.content().unwrap_or_default());
 
 ### Response metadata
 
-> **Unreleased.** Not in 0.74.0.
-
 `with_response_metadata()` on the `Otari` client returns the gateway's
 `Otari-Request-ID` with successful Chat, Messages, and Responses calls, in both
 hosted and self-hosted deployments.
@@ -615,8 +597,6 @@ For streaming calls, read `request_id` as soon as the method returns and poll
 the stream in `data`. The ID is `None` if the response omits the header.
 
 #### Per-call diagnostics
-
-> **Unreleased.** Not in 0.74.0.
 
 `with_diagnostics()` returns a `ResponseMetadata` with every successful Chat,
 Messages, and Responses call. It comes only from that call's HTTP response; the
@@ -678,8 +658,6 @@ is a separate view so that existing code that builds or destructures
 `OtariResponse` keeps compiling.
 
 ### Retrying safely
-
-> **Unreleased.** Not in 0.74.0.
 
 A call can fail after the gateway has already run and billed it: the connection
 drops on the way back, or an SDK timeout expires first. Retrying blindly could
@@ -780,9 +758,6 @@ println!("replayed: {}", metadata.idempotent_replayed());
 
 ### Timeouts and cancellation
 
-> **Unreleased.** `Otari::with_timeouts` and `OtariError::Timeout` are not in
-> 0.74.0. Cancelling by dropping a future or a stream works in both.
-
 The SDK sets no timeouts by default. `Otari::with_timeouts` adds any of four
 independent limits:
 
@@ -852,29 +827,29 @@ streamed. See
 Every call returns `otari::Result<T>`, whose error is `OtariError`. Gateway
 HTTP errors map to these variants:
 
-| Variant | On `main` | In 0.74.0 |
-|---|---|---|
-| `Authentication` | 401 or 403 without a recognized error code | 401 or 403 |
-| `PermissionDenied` | Unreleased. Policy refusals: `model_not_allowed`, `model_not_serving`, `user_blocked`, `user_mismatch`, `private_inference_not_allowed`, `country_not_supported`, `web_access_disabled`, `end_user_budget_not_allowed`, `end_user_limit_reached`, `guardrail_violation` | `Authentication` (403) |
-| `BudgetExceeded` | Unreleased. `budget_exceeded` (403), with `Otari-Budget-Scope` and `Retry-After` | `Authentication` (403) |
-| `ProviderSetup` | Unreleased. Any 424, such as `provider_not_configured`, `provider_credential_rejected` or `guardrail_not_configured`: an operator must fix the gateway; do not retry | `Provider` (`HTTP 424: ...`) |
-| `RateLimit` | 429, or `rate_limited` / `upstream_rate_limited` | 429 |
-| `ModelNotFound` | 404, or `model_not_found` / `invalid_model` | 404 |
-| `ContextLengthExceeded` | `context_length_exceeded` | `Provider` (`HTTP 400: ...`) |
-| `InvalidRequest` | A request the SDK cannot serialize (tools, `tool_choice`, `logit_bias`). Unreleased: any other gateway 400 or 422, an invalid idempotency key and a zero timeout (the last two before anything is sent) | Only the serialization failures; a gateway 400 or 422 is `Provider` (`HTTP 400: ...` or `HTTP 422: ...`) |
-| `IdempotencyInFlight` | Unreleased. 409 on a chat, messages or responses call sent with an idempotency key | not applicable |
-| `BatchNotComplete` | 409 from a batch-results lookup, or from `chat`, `message` or `response` without a key | same |
-| `Provider` | 402 and `insufficient_funds` or `pricing_required` ("Insufficient funds"), 5xx, a gateway 504 ("Gateway timeout"), and any other status | same |
-| `Streaming` | An error event in a stream, or a stream cut short (Chat, Responses and Messages) | Chat: an error event or a stream cut short. Responses and Messages: only an event that does not decode or a transport failure. See [Streaming](#streaming) |
-| `Unsupported` | A provider without moderation support | same |
-| `Timeout` | Unreleased. An SDK limit set with `with_timeouts` expired | not applicable |
-| `Http` | Transport failures, a redirect (`e.is_redirect()`), and a response body that does not decode on routes read through reqwest, such as `completion` and batches (`e.is_decode()`) | Transport failures and redirects; which routes decode through reqwest may differ |
-| `MissingApiKey`, `Serialization` | No token in explicit platform mode; a body that does not decode where the SDK or generated core parses it with `serde_json` (for example `chat`, `message`, `response`, embeddings, moderation and control-plane calls) | Same variants; which routes use `serde_json` may differ |
+| Variant | Meaning |
+|---|---|
+| `Authentication` | 401 or 403 without a recognized error code |
+| `PermissionDenied` | Policy refusals: `model_not_allowed`, `model_not_serving`, `user_blocked`, `user_mismatch`, `private_inference_not_allowed`, `country_not_supported`, `web_access_disabled`, `end_user_budget_not_allowed`, `end_user_limit_reached`, `guardrail_violation` |
+| `BudgetExceeded` | `budget_exceeded` (403), with `Otari-Budget-Scope` and `Retry-After` |
+| `ProviderSetup` | Any 424, such as `provider_not_configured`, `provider_credential_rejected` or `guardrail_not_configured`: an operator must fix the gateway; do not retry |
+| `RateLimit` | 429, or `rate_limited` / `upstream_rate_limited` |
+| `ModelNotFound` | 404, or `model_not_found` / `invalid_model` |
+| `ContextLengthExceeded` | `context_length_exceeded` |
+| `InvalidRequest` | A request the SDK cannot serialize (tools, `tool_choice`, `logit_bias`). Also covers any other gateway 400 or 422, an invalid idempotency key and a zero timeout (the last two before anything is sent) |
+| `IdempotencyInFlight` | 409 on a chat, messages or responses call sent with an idempotency key |
+| `BatchNotComplete` | 409 from a batch-results lookup, or from `chat`, `message` or `response` without a key |
+| `Provider` | 402 and `insufficient_funds` or `pricing_required` ("Insufficient funds"), 5xx, a gateway 504 ("Gateway timeout"), and any other status |
+| `Streaming` | An error event in a stream, or a stream cut short (Chat, Responses and Messages) |
+| `Unsupported` | A provider without moderation support |
+| `Timeout` | An SDK limit set with `with_timeouts` expired |
+| `Http` | Transport failures, a redirect (`e.is_redirect()`), and a response body that does not decode on routes read through reqwest, such as `completion` and batches (`e.is_decode()`) |
+| `MissingApiKey`, `Serialization` | No token in explicit platform mode; a body that does not decode where the SDK or generated core parses it with `serde_json` (for example `chat`, `message`, `response`, embeddings, moderation and control-plane calls) |
 
-On `main` (Unreleased), the SDK classifies a failed response in this order:
+The SDK classifies a failed response in this order:
 
 1. A 400 whose message says the provider does not support moderation is
-   `Unsupported` (0.74.0 does this too).
+   `Unsupported`.
 2. A recognized gateway code (the `Otari-Error-Code` header, or `code` in the
    body) decides the variant, whatever the status. It also wins over the
    any-424-is-`ProviderSetup` rule, which applies only when no recognized code
@@ -886,10 +861,9 @@ Calls that go through the generated core (`list_models`, `image_generation`
 and the control plane) see only the response body: they read `code` from it,
 but not the `Otari-Error-Code`, `Otari-Request-ID`, `Retry-After` or
 `Otari-Budget-Scope` headers, so `request_id()` and the retry and budget
-details are `None` for their errors. 0.74.0 maps by status only, after the
-moderation check.
+details are `None` for their errors.
 
-This handling works on 0.74.0 and on `main`:
+Match the variants you want to handle:
 
 ```rust
 use otari::{completion, CompletionOptions, Message, OtariError};
@@ -908,10 +882,10 @@ match completion(&model, vec![Message::user("Hello!")], CompletionOptions::defau
 }
 ```
 
-> **Unreleased.** On `main`, the typed variants carry a `GatewayErrorDetails`
-> (status, code, message, `Otari-Request-ID`, `Retry-After`,
-> `Otari-Budget-Scope`), and `status()`, `gateway_code()` and `request_id()`
-> read them from any error (`None` for the older variants):
+The typed variants carry a `GatewayErrorDetails`
+(status, code, message, `Otari-Request-ID`, `Retry-After`,
+`Otari-Budget-Scope`), and `status()`, `gateway_code()` and `request_id()`
+read them from any error (`None` for the older variants):
 
 ```rust
 use otari::{completion, CompletionOptions, Message, OtariError};
@@ -939,7 +913,7 @@ match completion(&model, vec![Message::user("Hello!")], CompletionOptions::defau
 }
 ```
 
-Calls made with an idempotency key (Unreleased) map as follows; see
+Calls made with an idempotency key map as follows; see
 [Retrying safely](#retrying-safely):
 
 | Response or failure | Variant |
@@ -968,7 +942,7 @@ own redirect policy.
 
 ### SDK reference
 
-- [API documentation for this crate](https://docs.rs/otari) on docs.rs (0.74.0)
+- [API documentation for this crate](https://docs.rs/otari) on docs.rs
 - [Python SDK](https://github.com/mozilla-ai/otari-sdk-python), [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts) and [Go SDK](https://github.com/mozilla-ai/otari-sdk-go)
 
 ### Development
