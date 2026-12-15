@@ -9,7 +9,7 @@
 //! # async fn run(client: otari::Otari) -> otari::Result<()> {
 //! use otari::control_plane::models::CreateKeyRequest;
 //!
-//! let cp = client.control_plane("gateway-master-key");
+//! let cp = client.control_plane("gateway-master-key")?;
 //! let created = cp.keys().create(CreateKeyRequest::new()).await.unwrap();
 //! # Ok(())
 //! # }
@@ -25,7 +25,7 @@
 //! # async fn run(client: otari::Otari) -> otari::Result<()> {
 //! use otari::control_plane::apis::keys_api;
 //!
-//! let cp = client.control_plane("gateway-master-key");
+//! let cp = client.control_plane("gateway-master-key")?;
 //! let all = keys_api::keys_list_keys(cp.config(), None, None, None).await.unwrap();
 //! # let _ = all;
 //! # Ok(())

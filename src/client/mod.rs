@@ -192,14 +192,22 @@ pub struct Otari {
     timeouts: Timeouts,
 }
 
-/// Build the inference `reqwest::Client`.
-fn build_client(headers: HeaderMap, connect: Option<std::time::Duration>) -> Result<Client> {
+/// Build a `reqwest::Client` that sends `headers`, refuses redirects, and
+/// applies the given connect and whole-request limits.
+fn build_client(
+    headers: HeaderMap,
+    connect: Option<std::time::Duration>,
+    total: Option<std::time::Duration>,
+) -> Result<Client> {
     let mut builder = Client::builder()
         .user_agent(USER_AGENT)
         .default_headers(headers)
         .redirect(refuse_redirects());
     if let Some(connect) = connect {
         builder = builder.connect_timeout(connect);
+    }
+    if let Some(total) = total {
+        builder = builder.timeout(total);
     }
     builder
         .build()
@@ -248,7 +256,7 @@ impl Otari {
             .to_string();
         validate_api_base(&api_base)?;
 
-        let client = build_client(headers.clone(), None)?;
+        let client = build_client(headers.clone(), None, None)?;
 
         Ok(Self {
             client,
@@ -279,7 +287,7 @@ impl Otari {
         timeouts.validate()?;
         let merged = self.timeouts.merge(timeouts);
         if merged.limits().connect != self.limits().connect {
-            self.client = build_client(self.headers.clone(), merged.limits().connect)?;
+            self.client = build_client(self.headers.clone(), merged.limits().connect, None)?;
         }
         self.timeouts = merged;
         Ok(self)
@@ -330,40 +338,63 @@ impl Otari {
     /// [`crate::control_plane::ControlPlane`] (for example
     /// `cp.keys().create(...)`), or reach the generated functions via
     /// [`crate::control_plane::ControlPlane::config`].
+    ///
+    /// The admin key is only ever taken from this argument: no environment
+    /// variable supplies it, and the inference credentials of this client are
+    /// not sent to the management endpoints.
+    ///
+    /// # Errors
+    ///
+    /// [`OtariError::InvalidRequest`] when `admin_key` is empty, only
+    /// whitespace, or not a valid HTTP header value (for example it contains
+    /// a line break), or when this client's base URL carries userinfo (which
+    /// reqwest would send as Basic auth in place of the admin key). The error
+    /// never contains the key or the URL. An error building the
+    /// HTTP client is returned as [`OtariError::Provider`].
     pub fn control_plane(
         &self,
         admin_key: impl Into<String>,
-    ) -> crate::control_plane::ControlPlane {
+    ) -> Result<crate::control_plane::ControlPlane> {
+        let admin_key = admin_key.into();
+        // reqwest turns URL userinfo into a request-level Basic `Authorization`
+        // header that would replace the admin bearer header, so a management
+        // client never uses a base URL that carries one.
+        if reqwest::Url::parse(&self.api_base)
+            .is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
+        {
+            return Err(OtariError::invalid_request(
+                "the control-plane base URL must not contain userinfo",
+            ));
+        }
+        if admin_key.trim().is_empty() {
+            return Err(OtariError::invalid_request(
+                "the control-plane admin key is empty",
+            ));
+        }
         // The control-plane endpoints expect `Authorization: Bearer <admin/
         // master key>`. The generated functions read auth from the
         // configuration's `reqwest::Client` default headers (the spec declares
         // no security scheme), so bake the bearer header into a dedicated
         // client rather than relying on `bearer_access_token`.
+        let authorization = credential_header(&format!("Bearer {admin_key}")).map_err(|_| {
+            OtariError::invalid_request(
+                "the control-plane admin key is not a valid HTTP header value",
+            )
+        })?;
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        if let Ok(val) = credential_header(&format!("Bearer {}", admin_key.into())) {
-            headers.insert(AUTHORIZATION, val);
-        }
+        headers.insert(AUTHORIZATION, authorization);
         // The generated functions take no per-request options, so the limits
         // go on the client itself, which also bounds raw `config()` callers.
         let limits = self.limits();
-        let mut builder = Client::builder()
-            .user_agent(USER_AGENT)
-            .default_headers(headers)
-            .redirect(refuse_redirects());
-        if let Some(connect) = limits.connect {
-            builder = builder.connect_timeout(connect);
-        }
-        if let Some(total) = limits.total {
-            builder = builder.timeout(total);
-        }
-        let client = builder.build().unwrap_or_default();
+        let client = build_client(headers, limits.connect, limits.total)?;
 
-        let mut config = crate::control_plane::Configuration::new();
-        config.base_path = self.api_base.clone();
-        config.user_agent = Some(USER_AGENT.to_string());
-        config.client = client;
-        crate::control_plane::ControlPlane::with_limits(config, limits)
+        // Install the configured client directly: `Configuration::new()` would
+        // build (and could panic building) a default client of its own.
+        let config = make_configuration(&self.api_base, client);
+        Ok(crate::control_plane::ControlPlane::with_limits(
+            config, limits,
+        ))
     }
 
     /// Build a generated-core [`Configuration`] for the typed inference and

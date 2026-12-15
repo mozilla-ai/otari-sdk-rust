@@ -87,7 +87,7 @@ fn rerank_options_debug_hides_api_key() {
 fn control_plane_configuration_debug_hides_admin_key() {
     let client = Otari::from_config(Config::new(KEY).with_api_base("http://localhost:8000"))
         .expect("client builds");
-    let control_plane = client.control_plane(TOKEN);
+    let control_plane = client.control_plane(TOKEN).expect("valid admin key");
     let rendered = format!("{:?}", control_plane.config());
     assert_hidden(&rendered, TOKEN, "control-plane Configuration Debug");
 }

@@ -593,7 +593,7 @@ async fn control_plane_sends_admin_bearer() {
         .await;
 
     let client = key_client(&server.uri());
-    let cp = client.control_plane("master");
+    let cp = client.control_plane("master").unwrap();
 
     // Ergonomic alias delegates to the generated operation with the bearer header.
     let keys = cp.keys().list(None, None).await.unwrap();
@@ -629,6 +629,7 @@ async fn control_plane_maps_response_error_to_typed_error() {
     let (_server, client) = control_plane_401("/api/v1/keys").await;
     let err = client
         .control_plane("master")
+        .unwrap()
         .keys()
         .list(None, None)
         .await
@@ -643,6 +644,7 @@ async fn control_plane_maps_response_error_to_typed_error() {
     let (_server, client) = control_plane_401("/api/v1/users").await;
     let err = client
         .control_plane("master")
+        .unwrap()
         .users()
         .list(None, None)
         .await
@@ -656,6 +658,7 @@ async fn control_plane_maps_response_error_to_typed_error() {
     let (_server, client) = control_plane_401("/api/v1/budgets").await;
     let err = client
         .control_plane("master")
+        .unwrap()
         .budgets()
         .list(None, None)
         .await
@@ -669,6 +672,7 @@ async fn control_plane_maps_response_error_to_typed_error() {
     let (_server, client) = control_plane_401("/api/v1/pricing").await;
     let err = client
         .control_plane("master")
+        .unwrap()
         .pricing()
         .list(None, None)
         .await
@@ -682,6 +686,7 @@ async fn control_plane_maps_response_error_to_typed_error() {
     let (_server, client) = control_plane_401("/api/v1/usage").await;
     let err = client
         .control_plane("master")
+        .unwrap()
         .usage()
         .list(None, None, None, None, None)
         .await

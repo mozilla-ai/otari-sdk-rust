@@ -63,6 +63,11 @@ async fn streaming_post_does_not_follow_a_redirect() {
 #[tokio::test]
 async fn control_plane_does_not_follow_a_redirect() {
     let (_gateway, _other, client) = redirecting_gateway().await;
-    let keys = client.control_plane("master").keys().list(None, None).await;
+    let keys = client
+        .control_plane("master")
+        .unwrap()
+        .keys()
+        .list(None, None)
+        .await;
     assert_refused(keys);
 }
