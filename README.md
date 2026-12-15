@@ -210,7 +210,28 @@ client per call. For everything else, build an `Otari` client once with
 | Keys, users, budgets, pricing, usage | `Otari::control_plane(master_key)` |
 
 Control-plane routes require the gateway's master key and are available only
-for self-hosted gateways. Hosted and self-hosted gateways serve the same inference routes. Whether a
+for self-hosted gateways. `Otari::control_plane` takes the master key as an
+argument only (no environment variable supplies it) and sends it as
+`Authorization: Bearer <key>`; the client's own inference credential is not
+sent to these routes. It returns a `Result`, and an empty key or one that is
+not a valid HTTP header value fails with `OtariError::InvalidRequest` before
+any request is sent:
+
+```rust
+use otari::{Config, Otari};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let master_key = "your-master-key";
+    let client = Otari::from_config(Config::default())?;
+    let cp = client.control_plane(master_key)?;
+    let keys = cp.keys().list(None, None).await?;
+    println!("{} keys", keys.len());
+    Ok(())
+}
+```
+
+Hosted and self-hosted gateways serve the same inference routes. Whether a
 model supports a route depends on its provider; check the **Models** page.
 
 ### Chat completions

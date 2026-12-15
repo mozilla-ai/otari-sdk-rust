@@ -251,6 +251,7 @@ async fn admin_precedence() {
         .expect("client builds");
     let keys = client
         .control_plane(ADMIN_KEY)
+        .expect("valid admin key")
         .keys()
         .list(None, None)
         .await
@@ -308,7 +309,7 @@ async fn wrong_origin_redirect_refused() {
             .expect("client builds");
 
         assert_redirect_refused(client.completion(params()).await, EXPLICIT_KEY);
-        let control_plane = client.control_plane(ADMIN_KEY);
+        let control_plane = client.control_plane(ADMIN_KEY).expect("valid admin key");
         assert_redirect_refused(control_plane.keys().list(None, None).await, ADMIN_KEY);
 
         let hits = wrong.received_requests().await.expect("recording is on");

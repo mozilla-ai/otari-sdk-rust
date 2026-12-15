@@ -638,7 +638,7 @@ async fn b13_list_models_is_bounded_by_total() {
 async fn b13_control_plane_is_bounded_by_total() {
     let fx = Fixture::start(slow_headers).await;
     let client = fx.timed(Timeouts::new().total(T));
-    let cp = client.control_plane("master");
+    let cp = client.control_plane("master").unwrap();
 
     let start = Instant::now();
     let err = cp.keys().get("k").await.unwrap_err();
