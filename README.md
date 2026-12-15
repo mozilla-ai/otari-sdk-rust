@@ -213,17 +213,21 @@ Control-plane routes require the gateway's master key and are available only
 for self-hosted gateways. `Otari::control_plane` takes the master key as an
 argument only (no environment variable supplies it) and sends it as
 `Authorization: Bearer <key>`; the client's own inference credential is not
-sent to these routes. It returns a `Result`, and an empty key or one that is
-not a valid HTTP header value fails with `OtariError::InvalidRequest` before
-any request is sent:
+sent to these routes. It returns a `Result`, and an empty key, one that is
+not a valid HTTP header value, or a base URL with userinfo fails with
+`OtariError::InvalidRequest` before any request is sent. Pass your self-hosted
+gateway's origin explicitly so the master key cannot go to the hosted default:
 
 ```rust
 use otari::{Config, Otari};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let master_key = "your-master-key";
-    let client = Otari::from_config(Config::default())?;
+    // Your code loads these (from the environment here, or a secret manager);
+    // the SDK never reads the master key on its own.
+    let gateway = std::env::var("OTARI_SELF_HOSTED_BASE")?; // e.g. http://localhost:8000
+    let master_key = std::env::var("OTARI_MASTER_KEY")?;
+    let client = Otari::from_config(Config::default().with_api_base(gateway))?;
     let cp = client.control_plane(master_key)?;
     let keys = cp.keys().list(None, None).await?;
     println!("{} keys", keys.len());

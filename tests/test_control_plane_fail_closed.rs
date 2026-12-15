@@ -88,3 +88,38 @@ async fn valid_admin_key_sends_the_management_headers() {
     assert_eq!(get("content-type"), Some("application/json"));
     assert!(get("user-agent").is_some_and(|ua| ua.starts_with("otari-rust/")));
 }
+
+#[tokio::test]
+async fn base_url_with_userinfo_is_rejected_for_management() {
+    // reqwest would send the userinfo as Basic auth in place of the admin
+    // bearer header, so the management client refuses such a base URL.
+    let server = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+        .mount(&server)
+        .await;
+    let origin = server.uri();
+    let host = origin.trim_start_matches("http://");
+    let client = Otari::from_config(
+        Config::new("marker-key").with_api_base(format!("http://proxy-user:{MARKER}@{host}")),
+    )
+    .expect("client builds");
+    let Err(error) = client.control_plane("marker-admin") else {
+        panic!("a base URL with userinfo was accepted");
+    };
+    assert!(
+        matches!(&error, OtariError::InvalidRequest { message, .. }
+            if message.as_ref() == "the control-plane base URL must not contain userinfo"),
+        "unexpected error: {error}"
+    );
+    assert!(
+        !error.to_string().contains(MARKER),
+        "Display echoed the URL"
+    );
+    assert!(
+        !format!("{error:?}").contains(MARKER),
+        "Debug echoed the URL"
+    );
+    let sent = server.received_requests().await.expect("recording is on");
+    assert_eq!(sent.len(), 0, "a management request went out");
+}

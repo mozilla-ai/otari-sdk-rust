@@ -183,6 +183,7 @@ async fn explicit_origin_over_env() {
         header(&request, "otari-key").as_deref(),
         Some(format!("Bearer {EXPLICIT_KEY}").as_str())
     );
+    assert_eq!(header(&request, "authorization"), None);
     let env_hits = env_origin
         .received_requests()
         .await

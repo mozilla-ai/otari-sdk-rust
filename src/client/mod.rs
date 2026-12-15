@@ -347,13 +347,25 @@ impl Otari {
     ///
     /// [`OtariError::InvalidRequest`] when `admin_key` is empty, only
     /// whitespace, or not a valid HTTP header value (for example it contains
-    /// a line break). The error never contains the key. An error building the
+    /// a line break), or when this client's base URL carries userinfo (which
+    /// reqwest would send as Basic auth in place of the admin key). The error
+    /// never contains the key or the URL. An error building the
     /// HTTP client is returned as [`OtariError::Provider`].
     pub fn control_plane(
         &self,
         admin_key: impl Into<String>,
     ) -> Result<crate::control_plane::ControlPlane> {
         let admin_key = admin_key.into();
+        // reqwest turns URL userinfo into a request-level Basic `Authorization`
+        // header that would replace the admin bearer header, so a management
+        // client never uses a base URL that carries one.
+        if reqwest::Url::parse(&self.api_base)
+            .is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
+        {
+            return Err(OtariError::invalid_request(
+                "the control-plane base URL must not contain userinfo",
+            ));
+        }
         if admin_key.trim().is_empty() {
             return Err(OtariError::invalid_request(
                 "the control-plane admin key is empty",
@@ -377,10 +389,9 @@ impl Otari {
         let limits = self.limits();
         let client = build_client(headers, limits.connect, limits.total)?;
 
-        let mut config = crate::control_plane::Configuration::new();
-        config.base_path = self.api_base.clone();
-        config.user_agent = Some(USER_AGENT.to_string());
-        config.client = client;
+        // Install the configured client directly: `Configuration::new()` would
+        // build (and could panic building) a default client of its own.
+        let config = make_configuration(&self.api_base, client);
         Ok(crate::control_plane::ControlPlane::with_limits(
             config, limits,
         ))
