@@ -182,6 +182,7 @@ pub mod traces_api;
 pub mod update_check_api;
 pub mod usage_api;
 pub mod users_api;
+pub mod vector_stores_api;
 pub mod videos_api;
 pub mod web_search_keys_api;
 pub mod workspace_activation_api;
