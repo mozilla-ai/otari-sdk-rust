@@ -1,42 +1,43 @@
 <p align="center">
-  <img src="assets/otari-logo.svg" width="320" alt="otari logo"/>
+  <img src="assets/otari-logo.svg" width="320" alt="Otari logo"/>
 </p>
 
 <div align="center">
 
-# Otari Rust Client SDK
+# Otari Rust SDK
 
+[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
 [![Crates.io](https://img.shields.io/crates/v/otari.svg)](https://crates.io/crates/otari)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
-<a href="https://discord.gg/4gf3zXrQUc">
+<a href="https://discord.gg/ZfZPfTdtSe">
     <img src="https://img.shields.io/static/v1?label=Chat%20on&message=Discord&color=blue&logo=Discord&style=flat-square" alt="Discord">
 </a>
 
-**Rust client for [Otari](https://github.com/mozilla-ai/otari), the open-source AI gateway behind [otari.ai](https://otari.ai).**
-Call any model provider through one typed, async interface.
+**The Rust client for [Otari](https://github.com/mozilla-ai/otari), the open-source AI gateway behind [otari.ai](https://otari.ai/).**
+One typed interface to many model providers, with budgets, virtual keys and usage tracking handled by the gateway.
 
-[Python SDK](https://github.com/mozilla-ai/otari-sdk-python) | [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts) | [Go SDK](https://github.com/mozilla-ai/otari-sdk-go) | [Otari docs](https://github.com/mozilla-ai/otari/blob/main/docs/index.md) | [otari.ai](https://otari.ai/)
+[Python SDK](https://github.com/mozilla-ai/otari-sdk-python) | [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts) | [Go SDK](https://github.com/mozilla-ai/otari-sdk-go) | [Documentation](https://docs.otari.ai/) | [otari.ai](https://otari.ai/)
 
 </div>
 
-The `otari` crate talks to an Otari gateway in either of its two deployments:
+The `Otari` client and its async convenience functions send requests to an Otari gateway
+over HTTP and return typed responses and errors. The same client works with both deployments.
 
-- **Hosted**: the Otari platform at [otari.ai](https://otari.ai/), authenticated
-  with an API key from one of your workspaces.
-- **Self-hosted**: an [Otari gateway](https://github.com/mozilla-ai/otari) you
-  run yourself, authenticated with an API key that gateway issued.
+| | Hosted | Self-hosted |
+|---|---|---|
+| Where | [otari.ai](https://otari.ai/), a US region and an EU region | A gateway you run ([self-hosted quickstart](https://docs.otari.ai/self-hosting/)) |
+| Origin | `https://api.otari.ai` (US, the default) or `https://eu.api.otari.ai` (EU) | Your own, for example `http://localhost:8000` |
+| Credential | A workspace API key created in the dashboard | An API key you create on your gateway |
+| Environment | `OTARI_AI_TOKEN`. For US, unset `OTARI_API_BASE`. For EU, set it to the EU origin. See [Hosted mode](#hosted-mode). | `OTARI_API_BASE` and `OTARI_API_KEY`, with `OTARI_AI_TOKEN` unset. See [Self-hosted mode](#self-hosted-mode). |
 
-The same code works against both; only the environment changes.
+> New to Otari? The [Otari documentation](https://docs.otari.ai/) explains what the gateway does and how to get started.
 
 ## Requirements and installation
 
 ### Requirements
 
 - Rust 1.85 or newer
-- An async runtime; the examples use [tokio](https://tokio.rs)
-- An API key for the hosted platform, or a running self-hosted gateway and one
-  of its API keys
+- An async runtime. The examples use [Tokio](https://tokio.rs).
+- An API key for the hosted platform, or a running [self-hosted gateway](https://docs.otari.ai/self-hosting/) and one of its API keys
 
 ### Installation
 
@@ -50,8 +51,8 @@ bodies): `cargo add futures serde_json` when you need them.
 
 ## Quickstart
 
-This sends one chat completion. It reads everything from the environment, so
-no credential goes into your source.
+This sends one chat completion through hosted Otari or your own gateway. The
+example reads its credentials from the environment.
 
 1. Create a project and add the dependencies:
 
@@ -90,7 +91,7 @@ no credential goes into your source.
    workspace, create a key on its **API keys** page (limit it to the models you
    need under **More options**), and copy a model selector from its **Models**
    page with **Use this model**. See the
-   [hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/quickstart.md).
+   [hosted quickstart](https://docs.otari.ai/getting-started/quickstart).
 
    `OTARI_API_BASE` overrides the hosted default even in hosted mode, and the
    SDK sends your key to whatever it names, so the block sets it first:
@@ -106,7 +107,7 @@ no credential goes into your source.
    The SDK sends the key as `Authorization: Bearer` to that origin.
 
    **Self-hosted**: start a gateway with the
-   [self-hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/self-hosted-quickstart.md),
+   [self-hosted quickstart](https://docs.otari.ai/self-hosting/),
    create a key on its dashboard's **API keys** page, and copy a model from its
    **Models** page (selectors look like `openai:gpt-4o-mini`).
 
@@ -123,38 +124,27 @@ no credential goes into your source.
 
 ## Authentication
 
-The SDK picks an auth mode when it builds a client, from the code first and
-then the environment:
+### Hosted mode
 
-| Mode | Set | Sent as | Base URL default |
-|---|---|---|---|
-| Hosted | `OTARI_AI_TOKEN` | `Authorization: Bearer <key>` | `https://api.otari.ai` |
-| Self-hosted | `OTARI_API_KEY` and `OTARI_API_BASE` | `Otari-Key: Bearer <key>` | none; the base URL is required |
+Set `OTARI_AI_TOKEN` to the workspace API key from [otari.ai](https://otari.ai/).
+The SDK sends it as `Authorization: Bearer <key>`. Use the origin that matches
+your workspace's region.
 
-| Variable | Purpose |
+| Region | Origin |
 |---|---|
-| `OTARI_AI_TOKEN` | API key for the hosted platform (`otk_...`), from a workspace's **API keys** page |
-| `OTARI_API_KEY` | API key for a self-hosted gateway |
-| `OTARI_API_BASE` | Gateway base URL (origin only, see below) |
+| United States (default) | `https://api.otari.ai` |
+| European Union | `https://eu.api.otari.ai` |
 
-Resolution order:
+For a US workspace, unset `OTARI_API_BASE` or set it to the US origin. For an
+EU workspace, set it to the EU origin. The SDK sends your key to the configured
+origin, so check the origin before using a workspace key.
 
-1. An API key passed in code (`CompletionOptions::with_api_key`,
-   `RerankOptions { api_key, .. }` or `Config::new`) selects self-hosted mode,
-   even when `OTARI_AI_TOKEN` is set.
-2. Otherwise `OTARI_AI_TOKEN` selects hosted mode. It wins over
-   `OTARI_API_KEY`, so unset it when you target a self-hosted gateway.
-3. Otherwise `OTARI_API_KEY` is sent as `Otari-Key`.
+### Self-hosted mode
 
-The base URL comes from the code (`.api_base(...)`, `Config::with_api_base`),
-then `OTARI_API_BASE`, then `https://api.otari.ai` in hosted mode. A base URL
-from the code or `OTARI_API_BASE` replaces the hosted default in either mode.
-In self-hosted mode with no base URL, building the client fails with
-`api_base is required`.
-
-Any origin works, which is how a self-hosted gateway or a test server is
-reached. The SDK sends your key to whatever origin is configured, so point it
-only at a gateway you trust.
+Follow the [self-hosted quickstart](https://docs.otari.ai/self-hosting/) to run
+a gateway and create an API key. Unset `OTARI_AI_TOKEN`, set `OTARI_API_KEY`
+to the gateway API key, and set `OTARI_API_BASE` to the gateway origin.
+The SDK sends the key as `Otari-Key: Bearer <key>`.
 
 To configure a self-hosted gateway in code instead:
 
@@ -169,10 +159,27 @@ let response = completion("openai:gpt-4o-mini", vec![Message::user("Hi")], optio
 For the `Otari` client, pass `Config::new(key).with_api_base(base)` to
 `Otari::from_config`, or `Config::default()` to read the environment.
 
-### Base URL
+### Environment variables
 
-Set the base URL to the gateway's **origin**: scheme, host and port, such as
-`https://api.otari.ai`, `https://eu.api.otari.ai` or `http://localhost:8000`.
+| Variable | Purpose |
+|---|---|
+| `OTARI_AI_TOKEN` | API key for the hosted platform (`otk_...`), from a workspace's **API keys** page |
+| `OTARI_API_KEY` | API key for a self-hosted gateway |
+| `OTARI_API_BASE` | Gateway origin. Required in self-hosted mode unless supplied in code. |
+
+An API key passed in code with `CompletionOptions::with_api_key`,
+`RerankOptions { api_key, .. }` or `Config::new` selects self-hosted mode.
+Otherwise, the SDK tries `OTARI_AI_TOKEN` first and then `OTARI_API_KEY`.
+
+The base URL comes from code (`.api_base(...)` or `Config::with_api_base`),
+then `OTARI_API_BASE`, then `https://api.otari.ai` in hosted mode. Building a
+self-hosted client without a base URL fails with `api_base is required`.
+
+#### Base URL
+
+Set the base URL to the gateway's **origin** including the scheme, host and
+any port, such as `https://api.otari.ai`, `https://eu.api.otari.ai` or
+`http://localhost:8000`.
 The SDK appends `/api/v1/...` to every request itself, and trims a trailing
 slash.
 
@@ -466,7 +473,7 @@ if let Some(image) = result.data.flatten().and_then(|data| data.into_iter().next
 }
 ```
 
-### Audio (speech and transcription)
+### Audio
 
 `client.speech(...)` synthesizes speech (`POST /api/v1/audio/speech`) and
 returns the raw audio as `bytes::Bytes`:
@@ -540,6 +547,89 @@ if batch.status == BatchStatus::Completed {
 }
 ```
 
+### Response metadata
+
+`with_response_metadata()` on the `Otari` client returns the gateway's
+`Otari-Request-ID` with successful Chat, Messages, and Responses calls, in both
+hosted and self-hosted deployments.
+
+```rust
+use otari::{Config, Otari};
+use serde_json::json;
+
+let client = Otari::from_config(Config::default())?;
+let response = client
+    .with_response_metadata()
+    .response(json!({"model": "openai:gpt-4o-mini", "input": "Hello"}))
+    .await?;
+
+println!("{:?} {}", response.request_id, response.data["id"]);
+```
+
+For streaming calls, read `request_id` as soon as the method returns and poll
+the stream in `data`. The ID is `None` if the response omits the header.
+
+#### Per-call diagnostics
+
+`with_diagnostics()` returns a `ResponseMetadata` with every successful Chat,
+Messages, and Responses call. It comes only from that call's HTTP response; the
+client keeps no "last response" state, so concurrent calls never share it.
+
+```rust
+use otari::{Config, InlineCost, Otari};
+use serde_json::json;
+
+let client = Otari::from_config(Config::default())?;
+let (response, metadata) = client
+    .with_diagnostics()
+    .response(json!({"model": "openai:gpt-4o-mini", "input": "Hello"}))
+    .await?;
+
+println!("{:?} via {:?}", metadata.request_id(), metadata.provider());
+if let InlineCost::Reported { cost_usd, pricing_source, .. } = metadata.cost() {
+    println!("cost {cost_usd} USD ({pricing_source})");
+}
+```
+
+| Getter | Source | Meaning |
+|---|---|---|
+| `request_id()` | `Otari-Request-ID` | The gateway's request ID. |
+| `provider()` | `Otari-Provider` | The configured provider instance name (`openai`, `azure-eu`), not necessarily the provider type. |
+| `model()` | `Otari-Model` | The model the provider was sent. Omitted for non-ASCII model names, and never inferred from the body. |
+| `attempt_count()` | `Otari-Attempt-Count` | How many candidates the request was sent to. |
+| `fallback()` | `Otari-Fallback` | Whether a fallback candidate served the call. |
+| `deployment_paid()` | `Otari-Deployment-Paid` | Whether the serving deployment is paid. |
+| `duration_ms()` | `Otari-Response-Duration-Ms` | Gateway time in milliseconds; for a stream, the time until it opened. |
+| `cost()` | Body `usage` | `InlineCost::Reported { cost_usd, pricing_source, tool_cost_usd }` or `InlineCost::NotReported`. |
+| `idempotent_replayed()` | `Otari-Idempotent-Replayed` | A `bool`: `true` when the gateway replayed a stored answer for the call's idempotency key, `false` when the header is absent or holds anything else; see [Retrying safely](#retrying-safely-idempotency-key). |
+
+Every other header field is an `Option`. A missing or malformed header makes only
+that field `None`, and **absent is not zero**. Cost amounts are the gateway's
+six-decimal USD strings, kept verbatim; `"0.000000"` is a reported zero.
+
+`InlineCost::NotReported` means the gateway did not attach a cost to this
+response. **It is not the same as unpriced**: it also covers a fixed-amount
+estimate, missing provider usage, a stream that errored or was closed early,
+and a gateway that does not report cost inline. To recover the settled cost
+of a request, for example after an error, look it up with
+`GET /api/v1/usage/requests/{request_id}` (the generated
+`control_plane::apis::usage_api::usage_get_request_settlement`). It needs the
+`usage:read` scope when called with an API key, and an API key can look up
+only its own requests; the master key can look up any. A 404 means the request has not settled yet, is unknown,
+belongs to another key, or wrote no usage row.
+
+Streaming methods return a `StreamWithMetadata`, which yields the same items as
+the plain stream. Its header fields are readable as soon as the method returns.
+Its cost stays `NotReported` until the terminal usage event (the Chat chunk
+with `usage`, Messages `message_delta`, or Responses `response.completed`), so
+read `cost()` or `metadata()` after draining the stream. If the stream yields an
+error (an error event, a transport failure or a truncated body), the cost goes
+back to `NotReported`, and a stream dropped early never reports one.
+
+`with_response_metadata()` and `OtariResponse` are unchanged; `with_diagnostics()`
+is a separate view so that existing code that builds or destructures
+`OtariResponse` keeps compiling.
+
 ### Tool calling
 
 ```rust
@@ -599,90 +689,73 @@ if let Some(reasoning) = &response.choices[0].message.reasoning {
 println!("Answer: {}", response.content().unwrap_or_default());
 ```
 
-### Response metadata
+### Timeouts and cancellation
 
-`with_response_metadata()` on the `Otari` client returns the gateway's
-`Otari-Request-ID` with successful Chat, Messages, and Responses calls, in both
-hosted and self-hosted deployments.
+The SDK sets no timeouts by default. `Otari::with_timeouts` adds any of four
+independent limits:
 
-```rust
-use otari::{Config, Otari};
-use serde_json::json;
-
-let client = Otari::from_config(Config::default())?;
-let response = client
-    .with_response_metadata()
-    .response(json!({"model": "openai:gpt-4o-mini", "input": "Hello"}))
-    .await?;
-
-println!("{:?} {}", response.request_id, response.data["id"]);
-```
-
-For streaming calls, read `request_id` as soon as the method returns and poll
-the stream in `data`. The ID is `None` if the response omits the header.
-
-#### Per-call diagnostics
-
-`with_diagnostics()` returns a `ResponseMetadata` with every successful Chat,
-Messages, and Responses call. It comes only from that call's HTTP response; the
-client keeps no "last response" state, so concurrent calls never share it.
-
-```rust
-use otari::{Config, InlineCost, Otari};
-use serde_json::json;
-
-let client = Otari::from_config(Config::default())?;
-let (response, metadata) = client
-    .with_diagnostics()
-    .response(json!({"model": "openai:gpt-4o-mini", "input": "Hello"}))
-    .await?;
-
-println!("{:?} via {:?}", metadata.request_id(), metadata.provider());
-if let InlineCost::Reported { cost_usd, pricing_source, .. } = metadata.cost() {
-    println!("cost {cost_usd} USD ({pricing_source})");
-}
-```
-
-| Getter | Source | Meaning |
+| Knob | Applies to | Measured from, to |
 |---|---|---|
-| `request_id()` | `Otari-Request-ID` | The gateway's request ID. |
-| `provider()` | `Otari-Provider` | The configured provider instance name (`openai`, `azure-eu`), not necessarily the provider type. |
-| `model()` | `Otari-Model` | The model the provider was sent. Omitted for non-ASCII model names, and never inferred from the body. |
-| `attempt_count()` | `Otari-Attempt-Count` | How many candidates the request was sent to. |
-| `fallback()` | `Otari-Fallback` | Whether a fallback candidate served the call. |
-| `deployment_paid()` | `Otari-Deployment-Paid` | Whether the serving deployment is paid. |
-| `duration_ms()` | `Otari-Response-Duration-Ms` | Gateway time in milliseconds; for a stream, the time until it opened. |
-| `cost()` | Body `usage` | `InlineCost::Reported { cost_usd, pricing_source, tool_cost_usd }` or `InlineCost::NotReported`. |
-| `idempotent_replayed()` | `Otari-Idempotent-Replayed` | A `bool`: `true` when the gateway replayed a stored answer for the call's idempotency key, `false` when the header is absent or holds anything else; see [Retrying safely](#retrying-safely). |
+| `connect` | every request | dial start, to TCP and TLS established |
+| `total` | buffered (non-streaming) calls, including `list_models` and the control-plane aliases | request start, to the body read and decoded |
+| `headers` | streaming calls | request start, to the status and headers received; defaults to `total` |
+| `idle` | stream bodies | last received byte, to the next received byte |
 
-Every other header field is an `Option`. A missing or malformed header makes only
-that field `None`, and **absent is not zero**. Cost amounts are the gateway's
-six-decimal USD strings, kept verbatim; `"0.000000"` is a reported zero.
+```rust
+use std::time::Duration;
+use otari::{CompletionParams, Config, Message, Otari, Timeout, Timeouts};
 
-`InlineCost::NotReported` means the gateway did not attach a cost to this
-response. **It is not the same as unpriced**: it also covers a fixed-amount
-estimate, missing provider usage, a stream that errored or was closed early,
-and a gateway that does not report cost inline. To recover the settled cost
-of a request, for example after an error, look it up with
-`GET /api/v1/usage/requests/{request_id}` (the generated
-`control_plane::apis::usage_api::usage_get_request_settlement`). It needs the
-`usage:read` scope when called with an API key, and an API key can look up
-only its own requests; the master key can look up any. A 404 means the request has not settled yet, is unknown,
-belongs to another key, or wrote no usage row.
+let client = Otari::from_config(Config::default())?.with_timeouts(
+    Timeouts::new()
+        .connect(Duration::from_secs(5))
+        .total(Duration::from_secs(120))
+        .idle(Duration::from_secs(60)),
+)?;
 
-Streaming methods return a `StreamWithMetadata`, which yields the same items as
-the plain stream. Its header fields are readable as soon as the method returns.
-Its cost stays `NotReported` until the terminal usage event (the Chat chunk
-with `usage`, Messages `message_delta`, or Responses `response.completed`), so
-read `cost()` or `metadata()` after draining the stream. If the stream yields an
-error (an error event, a transport failure or a truncated body), the cost goes
-back to `NotReported`, and a stream dropped early never reports one.
+// Per call: clone the client (cheap, it shares the connection pool) and
+// override field by field. Unset knobs inherit; `Timeout::Disabled` turns one off.
+let params = CompletionParams::new("openai:gpt-4o-mini", vec![Message::user("Hello")]);
+let stream = client
+    .clone()
+    .with_timeouts(Timeouts::new().idle(Timeout::Disabled))?
+    .completion_stream(params)
+    .await?;
+```
 
-`with_response_metadata()` and `OtariResponse` are unchanged; `with_diagnostics()`
-is a separate view so that existing code that builds or destructures
-`OtariResponse` keeps compiling.
+- `total` never bounds a stream body. For a wall-clock limit on a whole stream,
+  wrap its consumption in `tokio::time::timeout`.
+- A zero duration is rejected with `OtariError::InvalidRequest`.
+- Changing `connect` builds a new connection pool, so the returned client does
+  not reuse the original's open connections. The other knobs share the pool.
+- The gateway sends a keepalive on idle streams (every 15 s by default), and
+  keepalive comments and `ping` events reset `idle`. Set `idle` to at least
+  twice the keepalive interval (30 s or more; 60 s is a good default), or a
+  slow first token is reported as a stall.
 
-### Retrying safely
+Cancellation is Rust's own: dropping a call's future or a stream ends its
+local handling and surfaces no error. The SDK stops reading the response,
+and normally the HTTP client then closes or discards the connection, but
+neither that nor the provider stopping its generation is guaranteed. A caller deadline from
+`tokio::time::timeout` yields that call's own `Elapsed`, never an `OtariError`.
+
+| Source | Surfaced as |
+|---|---|
+| An SDK limit expired | `OtariError::Timeout { phase, after }`, where `phase` is a `TimeoutPhase` (`Connect`, `Headers`, `Total` or `Idle`) and `after` is the configured limit. An `idle` expiry mid-stream is an `Err` item, never a clean end. |
+| The caller dropped the future or stream | nothing; local handling ends |
+| The caller's `tokio::time::timeout` | `tokio::time::error::Elapsed` |
+| A gateway HTTP 504 | `OtariError::Provider` ("Gateway timeout: ..."), unchanged |
+| The connection dropped before the answer arrived | `OtariError::Http(e)`; on a keyed call, the outcome is unknown, so retry with the same key |
+| A timeout the SDK did not set (for example on a `reqwest::Client` given to `ControlPlane::new`) | `OtariError::Http(e)` with `e.is_timeout()` true, unchanged |
+
+Calls made directly through `ControlPlane::config()` are bounded by `connect`
+and `total` too, and report expiry as the generated core's `reqwest::Error`.
+
+A cancelled or timed-out call may still be charged: the gateway bills the
+tokens the provider reported, and by default an estimate of output already
+streamed. See
+[Cost of a failed or interrupted request](https://docs.otari.ai/reference/#cost-of-a-failed-or-interrupted-request).
+
+### Retrying safely (Idempotency-Key)
 
 A call can fail after the gateway has already run and billed it: the connection
 drops on the way back, or an SDK timeout expires first. Retrying blindly could
@@ -781,71 +854,8 @@ println!("replayed: {}", metadata.idempotent_replayed());
   unreachable for about a lease. Only a success is stored; after a failure the
   same key runs fresh.
 
-### Timeouts and cancellation
-
-The SDK sets no timeouts by default. `Otari::with_timeouts` adds any of four
-independent limits:
-
-| Knob | Applies to | Measured from, to |
-|---|---|---|
-| `connect` | every request | dial start, to TCP and TLS established |
-| `total` | buffered (non-streaming) calls, including `list_models` and the control-plane aliases | request start, to the body read and decoded |
-| `headers` | streaming calls | request start, to the status and headers received; defaults to `total` |
-| `idle` | stream bodies | last received byte, to the next received byte |
-
-```rust
-use std::time::Duration;
-use otari::{CompletionParams, Config, Message, Otari, Timeout, Timeouts};
-
-let client = Otari::from_config(Config::default())?.with_timeouts(
-    Timeouts::new()
-        .connect(Duration::from_secs(5))
-        .total(Duration::from_secs(120))
-        .idle(Duration::from_secs(60)),
-)?;
-
-// Per call: clone the client (cheap, it shares the connection pool) and
-// override field by field. Unset knobs inherit; `Timeout::Disabled` turns one off.
-let params = CompletionParams::new("openai:gpt-4o-mini", vec![Message::user("Hello")]);
-let stream = client
-    .clone()
-    .with_timeouts(Timeouts::new().idle(Timeout::Disabled))?
-    .completion_stream(params)
-    .await?;
-```
-
-- `total` never bounds a stream body. For a wall-clock limit on a whole stream,
-  wrap its consumption in `tokio::time::timeout`.
-- A zero duration is rejected with `OtariError::InvalidRequest`.
-- Changing `connect` builds a new connection pool, so the returned client does
-  not reuse the original's open connections. The other knobs share the pool.
-- The gateway sends a keepalive on idle streams (every 15 s by default), and
-  keepalive comments and `ping` events reset `idle`. Set `idle` to at least
-  twice the keepalive interval (30 s or more; 60 s is a good default), or a
-  slow first token is reported as a stall.
-
-Cancellation is Rust's own: dropping a call's future or a stream ends its
-local handling and surfaces no error. The SDK stops reading the response,
-and normally the HTTP client then closes or discards the connection, but
-neither that nor the provider stopping its generation is guaranteed. A caller deadline from
-`tokio::time::timeout` yields that call's own `Elapsed`, never an `OtariError`.
-
-| Source | Surfaced as |
-|---|---|
-| An SDK limit expired | `OtariError::Timeout { phase, after }`, where `phase` is a `TimeoutPhase` (`Connect`, `Headers`, `Total` or `Idle`) and `after` is the configured limit. An `idle` expiry mid-stream is an `Err` item, never a clean end. |
-| The caller dropped the future or stream | nothing; local handling ends |
-| The caller's `tokio::time::timeout` | `tokio::time::error::Elapsed` |
-| A gateway HTTP 504 | `OtariError::Provider` ("Gateway timeout: ..."), unchanged |
-| The connection dropped before the answer arrived | `OtariError::Http(e)`; on a keyed call, the outcome is unknown, so retry with the same key |
-| A timeout the SDK did not set (for example on a `reqwest::Client` given to `ControlPlane::new`) | `OtariError::Http(e)` with `e.is_timeout()` true, unchanged |
-
-Calls made directly through `ControlPlane::config()` are bounded by `connect`
-and `total` too, and report expiry as the generated core's `reqwest::Error`.
-
-A cancelled or timed-out call may still be charged: the gateway bills the
-tokens the provider reported, and by default an estimate of output already
-streamed. See
-[Cost of a failed or interrupted request](https://github.com/mozilla-ai/otari/blob/main/docs/api-reference.md#cost-of-a-failed-or-interrupted-request).
+See the [gateway's retry reference](https://docs.otari.ai/reference/#retrying-safely)
+for the replay guarantees and limits.
 
 ## Errors
 
@@ -939,7 +949,7 @@ match completion(&model, vec![Message::user("Hello!")], CompletionOptions::defau
 ```
 
 Calls made with an idempotency key map as follows; see
-[Retrying safely](#retrying-safely):
+[Retrying safely](#retrying-safely-idempotency-key):
 
 | Response or failure | Variant |
 |---|---|
@@ -957,18 +967,6 @@ supply yourself, in the `Configuration` passed to `ControlPlane::new`, keeps its
 own redirect policy.
 
 ## Reference and contributing
-
-### Otari documentation
-
-- [Otari docs](https://github.com/mozilla-ai/otari/blob/main/docs/index.md): the gateway, the platform and its concepts
-- [Hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/quickstart.md) and [self-hosted quickstart](https://github.com/mozilla-ai/otari/blob/main/docs/self-hosted-quickstart.md)
-- [API reference](https://github.com/mozilla-ai/otari/blob/main/docs/api-reference.md): base URLs, authentication and error codes
-- [Models](https://github.com/mozilla-ai/otari/blob/main/docs/models.md) and [model providers](https://github.com/mozilla-ai/otari/blob/main/docs/model-providers.md)
-
-### SDK reference
-
-- [API documentation for this crate](https://docs.rs/otari) on docs.rs
-- [Python SDK](https://github.com/mozilla-ai/otari-sdk-python), [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts) and [Go SDK](https://github.com/mozilla-ai/otari-sdk-go)
 
 ### Development
 
@@ -990,6 +988,24 @@ cargo doc --all-features --no-deps --open
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full test matrix.
+
+### Documentation
+
+- [Otari documentation](https://docs.otari.ai/) explains what Otari does and how to use it.
+- [Hosted quickstart](https://docs.otari.ai/getting-started/quickstart) shows how to send your first request on otari.ai.
+- [Self-hosted quickstart](https://docs.otari.ai/self-hosting/) shows how to run your own gateway.
+- [API reference](https://docs.otari.ai/reference/) covers the gateway API, authentication and errors.
+- [Models](https://docs.otari.ai/reference/gateway/models) and [model providers](https://docs.otari.ai/guides/organize/model-providers) cover model selectors and provider setup.
+- [otari.ai](https://otari.ai/) is the hosted platform for key management, usage tracking and cost visibility.
+- [Rust SDK API documentation](https://docs.rs/otari) documents the crate's public API.
+
+### Other SDKs
+
+The same gateway has clients for other languages, with the same hosted and self-hosted modes.
+
+- [Python SDK](https://github.com/mozilla-ai/otari-sdk-python)
+- [TypeScript SDK](https://github.com/mozilla-ai/otari-sdk-ts)
+- [Go SDK](https://github.com/mozilla-ai/otari-sdk-go)
 
 ### Contributing
 
