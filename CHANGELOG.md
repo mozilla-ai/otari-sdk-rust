@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.75.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.74.0...otari-0.75.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* Otari::control_plane now returns Result<ControlPlane>; add `?` (or handle the error) at each call site.
+
+### Features
+
+* add opt-in idempotency keys for buffered inference calls ([#100](https://github.com/mozilla-ai/otari-sdk-rust/issues/100)) ([afb494b](https://github.com/mozilla-ai/otari-sdk-rust/commit/afb494bf651a9fb9885b27f9b3b83a0154ec1260))
+* add per-call timeouts and distinguish timeout from cancellation ([#99](https://github.com/mozilla-ai/otari-sdk-rust/issues/99)) ([e50513f](https://github.com/mozilla-ai/otari-sdk-rust/commit/e50513f8aa80af61e811e768ac5b67b7e73bb6d8))
+* expose Otari request IDs in inference responses ([#94](https://github.com/mozilla-ai/otari-sdk-rust/issues/94)) ([cb32f4c](https://github.com/mozilla-ai/otari-sdk-rust/commit/cb32f4cc3abdbe1570a7202dbf7bd69fd8d67cb2))
+* expose per-call response diagnostics and inline cost ([#95](https://github.com/mozilla-ai/otari-sdk-rust/issues/95)) ([1c11bee](https://github.com/mozilla-ai/otari-sdk-rust/commit/1c11bee5b5f5d9de34a8d4991b2dd23e5788c91f))
+* map gateway error codes to typed errors ([#96](https://github.com/mozilla-ai/otari-sdk-rust/issues/96)) ([6b804b1](https://github.com/mozilla-ai/otari-sdk-rust/commit/6b804b199037e38c0a1a2004e2fdb05656cb87ee))
+* regenerate SDK client core from Otari OpenAPI spec ([#105](https://github.com/mozilla-ai/otari-sdk-rust/issues/105)) ([f908cf3](https://github.com/mozilla-ai/otari-sdk-rust/commit/f908cf3b0b2215fca0aaaebdef68f7026122e5fd))
+
+
+### Bug Fixes
+
+* enforce stream terminal rules and body cleanup ([#97](https://github.com/mozilla-ai/otari-sdk-rust/issues/97)) ([bcf86cc](https://github.com/mozilla-ai/otari-sdk-rust/commit/bcf86ccb5c4fa0e2e1916c060cd17e0b3c87eb92))
+* fail closed when building the control-plane client; add auth/origin matrix ([#104](https://github.com/mozilla-ai/otari-sdk-rust/issues/104)) ([e5222a6](https://github.com/mozilla-ai/otari-sdk-rust/commit/e5222a6bc5b51df9ca71565907dcd29a8eb1823d))
+* keep credentials out of Debug output and treat empty OTARI_* env vars as unset ([#101](https://github.com/mozilla-ai/otari-sdk-rust/issues/101)) ([8f9901d](https://github.com/mozilla-ai/otari-sdk-rust/commit/8f9901d7811cef4fe709bb344139662f0ba7719a))
+* map unrecognized 400 and 422 to InvalidRequest ([b53fc46](https://github.com/mozilla-ai/otari-sdk-rust/commit/b53fc4602048a6dc658ea8c1eb834d01f025fe5f))
+
 ## [0.74.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.73.0...otari-0.74.0) (2026-12-14)
 
 
