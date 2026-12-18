@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.79.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.78.0...otari-0.79.0) (2026-12-18)
+
+
+### Features
+
+* regenerate SDK client core from Otari OpenAPI spec ([#117](https://github.com/mozilla-ai/otari-sdk-rust/issues/117)) ([89e1fad](https://github.com/mozilla-ai/otari-sdk-rust/commit/89e1fad32eb98e43608e082ef170b3e9415ea70f))
+
 ## [0.78.0](https://github.com/mozilla-ai/otari-sdk-rust/compare/otari-0.77.0...otari-0.78.0) (2026-12-18)
 
 
