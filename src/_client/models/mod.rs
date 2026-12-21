@@ -854,8 +854,6 @@ pub mod member_attribution_public;
 pub use self::member_attribution_public::MemberAttributionPublic;
 pub mod member_ceiling_public;
 pub use self::member_ceiling_public::MemberCeilingPublic;
-pub mod member_pending_workspace_public;
-pub use self::member_pending_workspace_public::MemberPendingWorkspacePublic;
 pub mod member_workspace_placement_public;
 pub use self::member_workspace_placement_public::MemberWorkspacePlacementPublic;
 pub mod message;
