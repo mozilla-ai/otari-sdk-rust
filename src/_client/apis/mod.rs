@@ -155,6 +155,7 @@ pub mod organization_guardrail_definitions_api;
 pub mod organization_guardrails_api;
 pub mod organization_keys_api;
 pub mod organization_pricing_api;
+pub mod organization_provider_filters_api;
 pub mod organization_sso_api;
 pub mod organization_traces_api;
 pub mod organization_usage_api;
