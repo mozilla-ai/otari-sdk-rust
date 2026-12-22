@@ -118,6 +118,7 @@ pub mod agent_recommenders_api;
 pub mod agent_telemetry_api;
 pub mod aliases_api;
 pub mod audio_api;
+pub mod audit_api;
 pub mod auth_api;
 pub mod batches_api;
 pub mod bootstrap_api;
